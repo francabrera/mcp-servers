@@ -1,0 +1,124 @@
+{
+ "results": [
+  {
+   "id": "qiskit-ibm-runtime_current_heading-en-226",
+   "url": "https://quantum.cloud.ibm.com/docs/en/api/qiskit-ibm-runtime/executor-estimator-estimator#finalize_options",
+   "pageTitle": "Estimator (latest version)",
+   "module": "api",
+   "section": "IBM Quantum Compute client",
+   "language": "en",
+   "title": "<em>finalize</em>_<em>options</em>",
+   "text": "finalize_options()\n\nGitHub\n\nConstruct and finalize the Estimator options",
+   "level": "3",
+   "package": "qiskit-ibm-runtime",
+   "package-version": "current"
+  },
+  {
+   "id": "qiskit-ibm-runtime_current_heading-en-237",
+   "url": "https://quantum.cloud.ibm.com/docs/en/api/qiskit-ibm-runtime/executor-sampler-sampler#finalize_options",
+   "pageTitle": "Sampler (latest version)",
+   "module": "api",
+   "section": "IBM Quantum Compute client",
+   "language": "en",
+   "title": "<em>finalize</em>_<em>options</em>",
+   "text": "finalize_options()\n\nGitHub\n\nConstruct and finalize the Sampler options",
+   "level": "3",
+   "package": "qiskit-ibm-runtime",
+   "package-version": "current"
+  },
+  {
+   "id": "qiskit-ibm-runtime_current_section-en-197",
+   "url": "https://quantum.cloud.ibm.com/docs/en/api/qiskit-ibm-runtime/executor-estimator-estimator#finalize_options",
+   "pageTitle": "Estimator (latest version)",
+   "module": "api",
+   "section": "IBM Quantum Compute client",
+   "language": "en",
+   "title": "<em>finalize</em>_<em>options</em>",
+   "text": "…process used to produce the <em>finalized</em> <em>options</em> is as follows:…",
+   "package": "qiskit-ibm-runtime",
+   "package-version": "current"
+  },
+  {
+   "id": "qiskit-ibm-runtime_current_section-en-206",
+   "url": "https://quantum.cloud.ibm.com/docs/en/api/qiskit-ibm-runtime/executor-sampler-sampler#finalize_options",
+   "pageTitle": "Sampler (latest version)",
+   "module": "api",
+   "section": "IBM Quantum Compute client",
+   "language": "en",
+   "title": "<em>finalize</em>_<em>options</em>",
+   "text": "…twirling <em>options</em> as documented in\nTwirlingOptions.\n\nReturns\n\nThe <em>finalized</em> SamplerOptions…",
+   "package": "qiskit-ibm-runtime",
+   "package-version": "current"
+  },
+  {
+   "id": "qiskit-ibm-runtime_current_section-en-187",
+   "url": "https://quantum.cloud.ibm.com/docs/en/api/qiskit-ibm-runtime/executor-estimator#job-level-metadata",
+   "pageTitle": "executor_estimator (latest version)",
+   "module": "api",
+   "section": "IBM Quantum Compute client",
+   "language": "en",
+   "title": "Job-level metadata",
+   "text": "result.metadata is a dict containing:\n\n * \"<em>options</em>\" — the <em>finalized</em> EstimatorOptions…",
+   "package": "qiskit-ibm-runtime",
+   "package-version": "current"
+  },
+  {
+   "id": "qiskit_current_section-en-4946",
+   "url": "https://quantum.cloud.ibm.com/docs/en/api/qiskit/qiskit.transpiler.TranspileLayout#write_into_property_set",
+   "pageTitle": "TranspileLayout (latest version)",
+   "module": "api",
+   "section": "Qiskit SDK",
+   "language": "en",
+   "title": "write_into_property_set",
+   "text": "… TranspileLayout “<em>finalizes</em>” the multiple separate\npermutations into one single permutation…",
+   "package": "qiskit",
+   "package-version": "current"
+  },
+  {
+   "id": "samplomatic_current_section-en-41",
+   "url": "https://quantum.cloud.ibm.com/docs/en/api/samplomatic/release-notes#0150---2025-12-15",
+   "pageTitle": "Samplomatic release notes",
+   "module": "api",
+   "language": "en",
+   "title": "0.15.0 - 2025-12-15",
+   "text": "* Added the TemplateState.<em>finalize</em> and TemplateState.qubits methods to\n   facilitate…",
+   "package": "samplomatic",
+   "package-version": "current"
+  },
+  {
+   "id": "samplomatic_current_section-en-73",
+   "url": "https://quantum.cloud.ibm.com/docs/en/api/samplomatic/release-notes#changed-17",
+   "pageTitle": "Samplomatic release notes",
+   "module": "api",
+   "language": "en",
+   "title": "Changed",
+   "text": "…build() function now calls Samplex.<em>finalize</em>() so that it does…",
+   "package": "samplomatic",
+   "package-version": "current"
+  },
+  {
+   "id": "samplomatic_current_section-en-76",
+   "url": "https://quantum.cloud.ibm.com/docs/en/api/samplomatic/release-notes#changed-4",
+   "pageTitle": "Samplomatic release notes",
+   "module": "api",
+   "language": "en",
+   "title": "Changed",
+   "text": "…but now calls the TemplateState.<em>finalize</em> method to construct the…",
+   "package": "samplomatic",
+   "package-version": "current"
+  },
+  {
+   "id": "qiskit_current_section-en-379",
+   "url": "https://quantum.cloud.ibm.com/docs/en/api/qiskit/qasm3#experimentalfeatures",
+   "pageTitle": "qasm3 (latest version)",
+   "module": "api",
+   "section": "Qiskit SDK",
+   "language": "en",
+   "title": "ExperimentalFeatures",
+   "text": "…accepted them yet, so the syntax may not be\n<em>finalized</em>.",
+   "package": "qiskit",
+   "package-version": "current"
+  }
+ ],
+ "githubLink": "https://github.com/search?q=finalize_options+org%3AQiskit&type=code"
+}

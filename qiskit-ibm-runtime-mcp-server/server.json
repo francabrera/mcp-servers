@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Qiskit/qiskit-ibm-runtime-mcp-server",
   "title": "Qiskit IBM Runtime MCP Server",
-  "description": "MCP server for IBM Quantum computing services through Qiskit IBM Runtime",
-  "version": "0.6.3",
+  "description": "MCP server for IBM Quantum Platform: accounts, instances, usage, backends, and workloads",
+  "version": "1.0.0",
   "websiteUrl": "https://github.com/Qiskit/mcp-servers/tree/main/qiskit-ibm-runtime-mcp-server",
   "repository": {
     "url": "https://github.com/Qiskit/mcp-servers",
@@ -15,21 +15,93 @@
     {
       "registryType": "pypi",
       "identifier": "qiskit-ibm-runtime-mcp-server",
-      "version": "0.6.3",
+      "version": "1.0.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
         {
-          "name": "QISKIT_IBM_TOKEN",
-          "description": "Your IBM Quantum API token for authentication",
-          "isRequired": true,
+          "name": "IBM_CLOUD_API_KEY",
+          "description": "IBM Cloud API key used to obtain IAM bearer tokens. Optional: without it, the server runs in public mode, with the documentation and the public backend data only",
+          "isRequired": false,
           "isSecret": true
         },
         {
-          "name": "QISKIT_IBM_RUNTIME_MCP_INSTANCE",
-          "description": "IBM Quantum instance CRN for faster startup (skips instance lookup)"
+          "name": "IBM_CLOUD_API_KEY_ENV_VAR",
+          "description": "Name of a different environment variable to read the API key from instead of IBM_CLOUD_API_KEY"
+        },
+        {
+          "name": "IBM_QUANTUM_SERVICE_CRN",
+          "description": "Default IBM Quantum instance CRN. Without it, instance-scoped tools return a missing_instance error"
+        },
+        {
+          "name": "READ_ONLY_MODE",
+          "description": "If true, the server does not register the tools that create, update, delete, or cancel resources (default: false)"
+        },
+        {
+          "name": "IBM_QUANTUM_API_BASE_URL",
+          "description": "Base URL for the Quantum Compute API (default: https://quantum.cloud.ibm.com/api)"
+        },
+        {
+          "name": "IBM_QUANTUM_API_VERSION",
+          "description": "IBM-API-Version header sent on every Quantum Compute API request (default: 2026-04-15)"
+        },
+        {
+          "name": "IBM_CLOUD_API_BASE_URL",
+          "description": "Domain of an alternate IBM Cloud environment. Replaces cloud.ibm.com in every service URL. A per-service *_BASE_URL overrides it"
+        },
+        {
+          "name": "IBM_CLOUD_IAM_API_BASE_URL",
+          "description": "IBM Cloud IAM token endpoint (default: https://iam.cloud.ibm.com)"
+        },
+        {
+          "name": "IBM_CLOUD_RESOURCE_CONTROLLER_API_BASE_URL",
+          "description": "Resource Controller API base URL (default: https://resource-controller.cloud.ibm.com)"
+        },
+        {
+          "name": "IBM_CLOUD_ACCOUNTS_API_BASE_URL",
+          "description": "IBM Cloud Accounts API base URL (default: https://accounts.cloud.ibm.com)"
+        },
+        {
+          "name": "IBM_CLOUD_USER_MANAGEMENT_API_BASE_URL",
+          "description": "User Management API base URL (default: https://user-management.cloud.ibm.com)"
+        },
+        {
+          "name": "IBM_CLOUD_GLOBAL_CATALOG_API_BASE_URL",
+          "description": "IBM Cloud Global Catalog API base URL (default: https://globalcatalog.cloud.ibm.com/api/v1)"
+        },
+        {
+          "name": "IBM_QUANTUM_RESOURCE_ID",
+          "description": "Resource ID used when listing IBM Quantum instances via Resource Controller"
+        },
+        {
+          "name": "IBM_QUANTUM_MCP_REGION_TIMEOUT_SECONDS",
+          "description": "Seconds to wait for one Quantum Compute API request, and for one instance in backend_list or one region in account_get (default: 60)"
+        },
+        {
+          "name": "IBM_QUANTUM_MCP_LARGE_RESPONSE_TIMEOUT_SECONDS",
+          "description": "Seconds to wait for a request whose response can be large: job_get_results, job_get_logs, job_get_circuits, and job_get with its params (default: 120)"
+        },
+        {
+          "name": "IBM_QUANTUM_MCP_RESULTS_ANSWER_MAX_CHARS",
+          "description": "Size budget, in characters of JSON, of one job_get_results answer (default: 200000, at least 10000). Counts are cut to the 100 most frequent bitstrings per register, then fields are left out once they would go over it"
+        },
+        {
+          "name": "IBM_QUANTUM_MCP_DECODE_MEMORY_MB",
+          "description": "Memory cap, in MB, of the child process that decodes job_get_circuits payloads (default: 25% of memory, at least 1024 and at most half of memory). 0 turns the cap off"
+        },
+        {
+          "name": "IBM_QUANTUM_MCP_DECODE_CPU_SECONDS",
+          "description": "CPU time one job_get_circuits decode may use (default: 20)"
+        },
+        {
+          "name": "IBM_QUANTUM_MCP_DECODE_TIMEOUT_SECONDS",
+          "description": "Wall-clock time one job_get_circuits decode may take (default: 30)"
+        },
+        {
+          "name": "IBM_QUANTUM_MCP_SKIP_REGIONS",
+          "description": "Comma-separated Quantum Compute API regions to skip, for example a region that is down. The server sends no request to a skipped region"
         }
       ]
     }

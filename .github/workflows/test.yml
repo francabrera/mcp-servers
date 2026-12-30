@@ -49,7 +49,7 @@ jobs:
     - name: Run type checking
       run: |
         cd qiskit-docs-mcp-server && uv run mypy --config-file ../mypy.ini src
-        cd ../qiskit-ibm-runtime-mcp-server && uv run mypy --config-file ../mypy.ini src
+        cd ../qiskit-ibm-runtime-mcp-server && uv run mypy --config-file mypy.ini src
         cd ../qiskit-ibm-transpiler-mcp-server && uv run mypy --config-file ../mypy.ini src
         cd ../qiskit-mcp-server && uv run mypy --config-file ../mypy.ini src
         cd ../qiskit-gym-mcp-server && uv run mypy --config-file ../mypy.ini src
@@ -67,7 +67,7 @@ jobs:
     needs: lint
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
 
     steps:
     - uses: actions/checkout@v4

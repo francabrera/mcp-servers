@@ -1,0 +1,54 @@
+{
+  "schema_version": "v2.0",
+  "data": [
+    {
+      "results": {
+        "c": {
+          "data": "eJwtUYFxxDAMapMJPlkghgVa2H+3Bzl3jmMLCSEMk4JAIJ9l8Q+Q6X+h9wS6nIgOGJKTmC1RIkF3p5ppp4R6hKs38nIxFxbCcdxuAlqHBswLK+erm9onYZwrnCke9ukcdT7TKTj1OZPJNgwrR3kQFipngd9Qssf25YylwssVndjITxz9haxtNpDpawR0VHz1dGhkJLZslRB7KM73JlCrvqSQHX3i6ilJ26WTI+mp9lLUrBp33MvXqB9J8s/+Bf/QdxPHxRDdD/ebEON4u/Ed2k2qAo86aBv8aupWb/dbbdeyvim9UzA=",
+          "shape": [
+            1,
+            1024,
+            4
+          ],
+          "dtype": "bool"
+        }
+      },
+      "metadata": {
+        "scheduler_timing": null,
+        "stretch_values": null
+      }
+    }
+  ],
+  "metadata": {
+    "chunk_timing": [
+      {
+        "start": "2026-12-01T15:10:56.376294",
+        "stop": "2026-12-01T15:10:57.698891",
+        "parts": [
+          {
+            "idx_item": 0,
+            "size": 1,
+            "permutation": [
+              0
+            ],
+            "element_range": [
+              0,
+              1,
+              1
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "passthrough_data": {
+    "post_processor": {
+      "context": "sampler_v2",
+      "pub_shapes": [
+        1
+      ],
+      "version": "v1"
+    }
+  },
+  "semantic_role": null
+}

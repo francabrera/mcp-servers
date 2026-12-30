@@ -16,9 +16,8 @@ LangChain Agent Example with Qiskit IBM Runtime MCP Server
 This example demonstrates how to create an AI agent using LangChain that
 connects to the qiskit-ibm-runtime-mcp-server via the Model Context Protocol (MCP).
 
-The agent can interact with IBM Quantum services through the MCP server, which
-provides tools for listing backends, finding the least busy backend, managing
-jobs, and more.
+The agent can interact with the IBM Quantum Platform through the MCP server, which
+provides tools for listing backends, managing jobs and sessions, checking usage, and more.
 
 Supported LLM Providers:
     - OpenAI (default): pip install langchain-openai
@@ -30,31 +29,35 @@ Supported LLM Providers:
     - OpenAI-completions (/completions, limited agent support): pip install langchain-openai
 
 Requirements:
-    pip install langchain langchain-mcp-adapters python-dotenv
+    pip install "langchain[mcp]" python-dotenv
     pip install <provider-package>  # See above for your chosen provider
 
 Usage:
+    Every run needs a model: pass --model, or set LLM_MODEL. Use a model your provider
+    offers that supports tool calling. The script has no default model, because model
+    names change often.
+
     # With OpenAI (default)
     export OPENAI_API_KEY="your-api-key"
-    python langchain_agent.py
+    python langchain_agent.py --model your-model-name
 
     # With Anthropic
     export ANTHROPIC_API_KEY="your-api-key"
-    python langchain_agent.py --provider anthropic
+    python langchain_agent.py --provider anthropic --model your-model-name
 
     # With Ollama (local, no API key needed)
-    python langchain_agent.py --provider ollama --model llama3.3
+    python langchain_agent.py --provider ollama --model your-model-name
 
     # With Google
     export GOOGLE_API_KEY="your-api-key"
-    python langchain_agent.py --provider google
+    python langchain_agent.py --provider google --model your-model-name
 
     # With Watsonx
     export WATSONX_APIKEY="your-watsonx-api-key"
     export WATSONX_PROJECT_ID="your-project-id"
-    python langchain_agent.py --provider watsonx
+    python langchain_agent.py --provider watsonx --model your-model-id
 
-    # With OpenAI-compatible chat API (e.g., Qiskit Code Assistant /chat/completions)
+    # With OpenAI-compatible chat API (e.g., vLLM /chat/completions)
     export OPENAI_COMPATIBLE_API_KEY="your-api-key"
     export OPENAI_COMPATIBLE_BASE_URL="https://your-api-endpoint.com/v1"
     python langchain_agent.py --provider openai-compatible --model your-model-name
@@ -68,43 +71,52 @@ Usage:
 import argparse
 import asyncio
 import os
+import uuid
+from typing import Any
 
 from dotenv import load_dotenv
+from fastmcp.client.transports import StdioTransport
 from langchain.agents import create_agent
+from langchain.mcp import MCPAdapter
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_mcp_adapters.client import MultiServerMCPClient
-from langchain_mcp_adapters.tools import load_mcp_tools
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
 
 
 # Load environment variables
 load_dotenv()
 
-SYSTEM_PROMPT = """You are a helpful quantum computing assistant with access to IBM Quantum services
+SYSTEM_PROMPT = """You are a helpful assistant with access to the IBM Quantum Platform
 through the Qiskit IBM Runtime MCP server.
 
 You can help users:
-- Set up their IBM Quantum account (setup_ibm_quantum_account_tool)
-- List available quantum backends (list_backends_tool)
-- Find the least busy backend for running jobs (least_busy_backend_tool)
-- Get detailed backend properties (get_backend_properties_tool)
-- Get backend calibration data including T1, T2, error rates, and faulty qubits (get_backend_calibration_tool)
-- List recent jobs (list_my_jobs_tool)
-- Check job status (get_job_status_tool)
-- Cancel jobs (cancel_job_tool)
+- List quantum backends and their status, properties, and configuration (backend_list,
+  backend_get_status, backend_get_properties, backend_get_configuration)
+- List IBM Quantum instances available to the account (instance_list)
+- List and manage quantum jobs (job_get, job_cancel,
+  job_wait_for, job_get_results)
+- List and manage sessions (session_get, session_update, session_close)
+- Check usage and quota for an instance (instance_get_usage, analytics_get_usage)
+- List accounts the caller has access to (account_list)
+- Search jobs and sessions across multiple instances at once (workload_find)
+- Estimate and run OpenQASM 3 circuits with the Executor primitive (executor_estimate,
+  executor_run). Estimate first; the server asks the user before a run spends usage
 
+If a tool call returns a `missing_instance` error, tell the user to either set the
+`IBM_QUANTUM_SERVICE_CRN` environment variable or pass an explicit `instance_crn`, and offer to run
+instance_list to help them find one.
 Always provide clear explanations about quantum computing concepts when relevant.
 When listing backends, highlight key properties like qubit count and operational status.
-When showing calibration data, highlight faulty qubits/gates that users should avoid.
 If an operation fails, explain the error and suggest possible solutions."""
 
 
-def get_llm(provider: str, model: str | None = None) -> BaseChatModel:
+def get_llm(provider: str, model: str) -> BaseChatModel:
     """
     Get an LLM instance for the specified provider.
 
     Args:
         provider: The LLM provider ('openai', 'anthropic', 'ollama', 'google').
-        model: Optional model name override.
+        model: The model name, as the provider names it.
 
     Returns:
         Configured LLM instance.
@@ -116,8 +128,8 @@ def get_llm(provider: str, model: str | None = None) -> BaseChatModel:
         try:
             from langchain_openai import ChatOpenAI
         except ImportError:
-            raise ValueError("Install langchain-openai: pip install langchain-openai")
-        return ChatOpenAI(model=model or "gpt-5.2", temperature=0)
+            raise ValueError("Install langchain-openai: pip install langchain-openai") from None
+        return ChatOpenAI(model=model, temperature=0)
 
     elif provider == "anthropic":
         try:
@@ -125,15 +137,15 @@ def get_llm(provider: str, model: str | None = None) -> BaseChatModel:
         except ImportError:
             raise ValueError(
                 "Install langchain-anthropic: pip install langchain-anthropic"
-            )
-        return ChatAnthropic(model=model or "claude-sonnet-4-5-20250929", temperature=0)
+            ) from None
+        return ChatAnthropic(model=model, temperature=0)
 
     elif provider == "ollama":
         try:
             from langchain_ollama import ChatOllama
         except ImportError:
-            raise ValueError("Install langchain-ollama: pip install langchain-ollama")
-        return ChatOllama(model=model or "llama3.3", temperature=0)
+            raise ValueError("Install langchain-ollama: pip install langchain-ollama") from None
+        return ChatOllama(model=model, temperature=0)
 
     elif provider == "google":
         try:
@@ -141,18 +153,16 @@ def get_llm(provider: str, model: str | None = None) -> BaseChatModel:
         except ImportError:
             raise ValueError(
                 "Install langchain-google-genai: pip install langchain-google-genai"
-            )
-        return ChatGoogleGenerativeAI(
-            model=model or "gemini-3-pro-preview", temperature=0
-        )
+            ) from None
+        return ChatGoogleGenerativeAI(model=model, temperature=0)
 
     elif provider == "watsonx":
         try:
             from langchain_ibm import ChatWatsonx
         except ImportError:
-            raise ValueError("Install langchain-ibm: pip install langchain-ibm")
+            raise ValueError("Install langchain-ibm: pip install langchain-ibm") from None
         return ChatWatsonx(
-            model_id=model or "ibm/granite-4-h-small",
+            model_id=model,
             url=os.getenv("WATSONX_URL", "https://us-south.ml.cloud.ibm.com"),
             project_id=os.getenv("WATSONX_PROJECT_ID"),
             params={
@@ -162,13 +172,13 @@ def get_llm(provider: str, model: str | None = None) -> BaseChatModel:
         )
 
     elif provider == "openai-compatible":
-        # Supports OpenAI-compatible APIs like Qiskit Code Assistant, vLLM, etc.
+        # Supports OpenAI-compatible APIs such as vLLM.
         # Uses the /chat/completions endpoint which supports tool calling for agents.
         # For the legacy /completions endpoint, use "openai-completions" provider instead.
         try:
             from langchain_openai import ChatOpenAI
         except ImportError:
-            raise ValueError("Install langchain-openai: pip install langchain-openai")
+            raise ValueError("Install langchain-openai: pip install langchain-openai") from None
         base_url = os.getenv("OPENAI_COMPATIBLE_BASE_URL")
         if not base_url:
             raise ValueError(
@@ -176,7 +186,7 @@ def get_llm(provider: str, model: str | None = None) -> BaseChatModel:
                 "for openai-compatible provider"
             )
         return ChatOpenAI(
-            model=model or "granite-qiskit",
+            model=model,
             base_url=base_url,
             api_key=os.getenv("OPENAI_COMPATIBLE_API_KEY", "not-needed"),
             temperature=0,
@@ -190,7 +200,7 @@ def get_llm(provider: str, model: str | None = None) -> BaseChatModel:
         try:
             from langchain_openai import OpenAI
         except ImportError:
-            raise ValueError("Install langchain-openai: pip install langchain-openai")
+            raise ValueError("Install langchain-openai: pip install langchain-openai") from None
         base_url = os.getenv("OPENAI_COMPATIBLE_BASE_URL")
         if not base_url:
             raise ValueError(
@@ -198,7 +208,7 @@ def get_llm(provider: str, model: str | None = None) -> BaseChatModel:
                 "for openai-completions provider"
             )
         return OpenAI(
-            model=model or "granite-qiskit",
+            model=model,
             base_url=base_url,
             api_key=os.getenv("OPENAI_COMPATIBLE_API_KEY", "not-needed"),
             temperature=0,
@@ -239,43 +249,39 @@ def check_api_key(provider: str) -> bool:
     return False
 
 
-def get_mcp_client() -> MultiServerMCPClient:
+def get_mcp_adapter() -> MCPAdapter:
     """
-    Create and return an MCP client configured for the Qiskit IBM Runtime server.
+    Create and return an MCP adapter configured for the Qiskit IBM Runtime server.
 
     Returns:
-        Configured MultiServerMCPClient instance.
+        Configured MCPAdapter instance.
     """
-    return MultiServerMCPClient(
-        {
-            "qiskit-ibm-runtime": {
-                "transport": "stdio",
-                "command": "qiskit-ibm-runtime-mcp-server",
-                "args": [],
-                "env": {
-                    "QISKIT_IBM_TOKEN": os.getenv("QISKIT_IBM_TOKEN", ""),
-                    "QISKIT_IBM_RUNTIME_MCP_INSTANCE": os.getenv(
-                        "QISKIT_IBM_RUNTIME_MCP_INSTANCE", ""
-                    ),
-                },
-            }
-        }
+    # One server process over stdio, kept for every tool call while the adapter is open
+    return MCPAdapter(
+        StdioTransport(
+            command="qiskit-ibm-runtime-mcp-server",
+            args=[],
+            env={
+                "IBM_CLOUD_API_KEY": os.getenv("IBM_CLOUD_API_KEY", ""),
+                "IBM_QUANTUM_SERVICE_CRN": os.getenv("IBM_QUANTUM_SERVICE_CRN", ""),
+            },
+        )
     )
 
 
 async def create_quantum_agent_with_session(
-    session, provider: str = "openai", model: str | None = None
+    adapter: MCPAdapter, provider: str = "openai", *, model: str
 ):
     """
-    Create a LangChain agent using an existing MCP session.
+    Create a LangChain agent using an open MCP adapter.
 
     This uses a persistent session to avoid spawning a new server process
     for each tool call, significantly improving performance.
 
     Args:
-        session: An active MCP ClientSession from MultiServerMCPClient.session()
+        adapter: An open MCPAdapter, whose tools reuse its server process.
         provider: The LLM provider.
-        model: Optional model name override.
+        model: The model name, as the provider names it.
 
     Returns:
         Configured LangChain agent.
@@ -288,21 +294,58 @@ async def create_quantum_agent_with_session(
             "with a /chat/completions endpoint if available."
         )
 
-    # Load tools from the existing session (reuses the same server process)
-    tools = await load_mcp_tools(session)
+    # Load tools through the open adapter (reuses the same server process)
+    tools = await adapter.list_tools()
 
     # Get the LLM for the specified provider
     llm = get_llm(provider, model)
 
-    # Create an agent using LangChain's create_agent
-    agent = create_agent(llm, tools, system_prompt=SYSTEM_PROMPT)
+    # Create an agent using LangChain's create_agent. The checkpointer lets a run that
+    # stopped for a confirmation prompt (see answer_elicitation) resume where it stopped.
+    agent = create_agent(llm, tools, system_prompt=SYSTEM_PROMPT, checkpointer=InMemorySaver())
 
     return agent
 
 
-async def run_agent_query(
-    agent, query: str, history: list | None = None
-) -> tuple[str, list]:
+def answer_elicitation(request: dict[str, Any]) -> dict[str, Any]:
+    """
+    Ask the user in the terminal to answer one MCP elicitation request.
+
+    A tool such as executor_run asks for confirmation before it does anything. MCPAdapter
+    turns that request into a LangGraph interrupt, and this function answers it. Only a
+    choice typed by the user is sent. An empty line, anything else, or a request this
+    script cannot show (a URL, or a form without choices) declines.
+
+    Args:
+        request: One entry of the interrupt's "requests" list.
+
+    Returns:
+        The answer for that request (an accept with content, or a decline).
+    """
+    print(f"\nThe server asks:\n{request['message']}")
+    properties = (request.get("requested_schema") or {}).get("properties") or {}
+    if request.get("mode") != "form" or not properties:
+        print("This example can only answer prompts with choices: declining.")
+        return {"action": "decline"}
+    content: dict[str, Any] = {}
+    for name, spec in properties.items():
+        choices = spec.get("enum") if isinstance(spec, dict) else None
+        if not choices:
+            print("This example can only answer prompts with choices: declining.")
+            return {"action": "decline"}
+        for i, choice in enumerate(choices, 1):
+            print(f"  {i}. {choice}")
+        try:
+            answer = input(f"{spec.get('title') or name} [number, empty to decline]: ").strip()
+        except EOFError:
+            answer = ""
+        if not answer.isdigit() or not 1 <= int(answer) <= len(choices):
+            return {"action": "decline"}
+        content[name] = choices[int(answer) - 1]
+    return {"action": "accept", "content": content}
+
+
+async def run_agent_query(agent, query: str, history: list | None = None) -> tuple[str, list]:
     """
     Run a query through the agent with conversation history.
 
@@ -320,7 +363,20 @@ async def run_agent_query(
     messages = list(history) if history else []
     messages.append(HumanMessage(content=query))
 
-    result = await agent.ainvoke({"messages": messages})
+    # Each query runs on its own thread; the history above carries the conversation
+    config = {"configurable": {"thread_id": str(uuid.uuid4())}}
+    result = await agent.ainvoke({"messages": messages}, config)
+
+    # A tool that needs the user's answer (MCP elicitation) stops the run with an
+    # interrupt. Ask the user, then resume the run with the answers.
+    while result.get("__interrupt__"):
+        resumes = {}
+        for interrupt in result["__interrupt__"]:
+            requests = interrupt.value.get("requests", [])
+            resumes[interrupt.id] = {
+                "responses": {request["key"]: answer_elicitation(request) for request in requests}
+            }
+        result = await agent.ainvoke(Command(resume=resumes), config)
     result_messages = result.get("messages", [])
 
     if result_messages:
@@ -331,25 +387,25 @@ async def run_agent_query(
     return "No response generated.", messages
 
 
-async def interactive_session(provider: str, model: str | None):
+async def interactive_session(provider: str, model: str):
     """Run an interactive session with the quantum agent."""
     if not check_api_key(provider):
         return
 
-    print("Quantum Computing Agent with LangChain + MCP")
-    print("=" * 45)
-    print(f"Provider: {provider}" + (f" (model: {model})" if model else ""))
+    print("IBM Quantum Platform Agent with LangChain + MCP")
+    print("=" * 48)
+    print(f"Provider: {provider} (model: {model})")
     print("This agent connects to the qiskit-ibm-runtime-mcp-server")
-    print("to interact with IBM Quantum services.")
+    print("to interact with the IBM Quantum Platform.")
     print("Type 'quit' to exit, 'clear' to reset conversation history.\n")
 
     # Example queries to demonstrate capabilities
     example_queries = [
-        "Set up my IBM Quantum account",
-        "What quantum backends are available?",
-        "Which backend has the least queue right now?",
-        "Tell me about the ibm_brisbane backend",
+        "What quantum backends are available on my instance?",
+        "Is ibm_kingston operational right now?",
         "Show me my recent quantum jobs",
+        "How much usage quota do I have left on this instance?",
+        "List the accounts I have access to",
     ]
 
     print("Example queries you can try:")
@@ -360,9 +416,9 @@ async def interactive_session(provider: str, model: str | None):
     print("Connecting to MCP server...")
 
     # Use persistent session to avoid spawning new server for each tool call
-    mcp_client = get_mcp_client()
-    async with mcp_client.session("qiskit-ibm-runtime") as session:
-        agent = await create_quantum_agent_with_session(session, provider, model)
+    mcp_adapter = get_mcp_adapter()
+    async with mcp_adapter as adapter:
+        agent = await create_quantum_agent_with_session(adapter, provider, model=model)
         print("Connected! Ready to answer your questions.\n")
 
         # Maintain conversation history for context
@@ -391,24 +447,24 @@ async def interactive_session(provider: str, model: str | None):
                 print(f"Error: {e}\n")
 
 
-async def single_query_example(provider: str, model: str | None):
+async def single_query_example(provider: str, model: str):
     """Example of running a single query programmatically."""
     if not check_api_key(provider):
         return
 
     print("Running single query example...")
-    print(f"Provider: {provider}" + (f" (model: {model})" if model else ""))
+    print(f"Provider: {provider} (model: {model})")
     print("-" * 40)
 
     # Use persistent session for the query
-    mcp_client = get_mcp_client()
-    async with mcp_client.session("qiskit-ibm-runtime") as session:
-        agent = await create_quantum_agent_with_session(session, provider, model)
+    mcp_adapter = get_mcp_adapter()
+    async with mcp_adapter as adapter:
+        agent = await create_quantum_agent_with_session(adapter, provider, model=model)
 
         # Run a sample query
         response, _ = await run_agent_query(
             agent,
-            "List all available quantum backends and tell me which one is least busy",
+            "List all available quantum backends and tell me their operational status",
         )
         print(f"\nResponse:\n{response}")
 
@@ -416,32 +472,33 @@ async def single_query_example(provider: str, model: str | None):
 def main():
     """Entry point for the example."""
     parser = argparse.ArgumentParser(
-        description="LangChain Agent for IBM Quantum via MCP",
+        description="LangChain Agent for the IBM Quantum Platform via MCP",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
   # OpenAI (default)
-  python langchain_agent.py
+  python langchain_agent.py --model your-model-name
 
   # Anthropic Claude
-  python langchain_agent.py --provider anthropic
+  python langchain_agent.py --provider anthropic --model your-model-name
 
   # Local Ollama
-  python langchain_agent.py --provider ollama --model llama3.3
+  python langchain_agent.py --provider ollama --model your-model-name
 
   # Google Gemini
-  python langchain_agent.py --provider google
+  python langchain_agent.py --provider google --model your-model-name
 
   # IBM Watsonx
-  python langchain_agent.py --provider watsonx
+  python langchain_agent.py --provider watsonx --model your-model-id
 
-  # OpenAI-compatible chat API (e.g., Qiskit Code Assistant /chat/completions)
-  python langchain_agent.py --provider openai-compatible --model granite-qiskit
+  # OpenAI-compatible chat API (e.g., vLLM /chat/completions)
+  python langchain_agent.py --provider openai-compatible --model your-model-name
 
   # OpenAI-compatible completions API (/completions endpoint - limited agent support)
-  python langchain_agent.py --provider openai-completions --model granite-qiskit
+  python langchain_agent.py --provider openai-completions --model your-model-name
 
-  # Single query mode
+  # Single query mode, with the model from LLM_MODEL
+  export LLM_MODEL=your-model-name
   python langchain_agent.py --single
         """,
     )
@@ -462,8 +519,8 @@ Examples:
     parser.add_argument(
         "--model",
         type=str,
-        default=None,
-        help="Model name override (uses provider default if not specified)",
+        default=os.getenv("LLM_MODEL"),
+        help="The model to use, as your provider names it. Required, unless LLM_MODEL is set.",
     )
     parser.add_argument(
         "--single",
@@ -472,6 +529,8 @@ Examples:
     )
 
     args = parser.parse_args()
+    if not args.model:
+        parser.error("pass --model, or set LLM_MODEL, to choose the model your provider runs")
 
     if args.single:
         asyncio.run(single_query_example(args.provider, args.model))

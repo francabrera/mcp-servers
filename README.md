@@ -190,7 +190,7 @@ npx @modelcontextprotocol/inspector uvx qiskit-ibm-runtime-mcp-server
 | Server | Description | Directory |
 |--------|-------------|-----------|
 | **Qiskit MCP Server** | Circuit creation, transpilation, and serialization (QASM3, QPY) using [Qiskit](https://github.com/Qiskit/qiskit) | [`qiskit-mcp-server/`](./qiskit-mcp-server/) |
-| **Qiskit IBM Runtime** | Full access to IBM Quantum hardware via [Qiskit IBM Runtime](https://github.com/Qiskit/qiskit-ibm-runtime/) | [`qiskit-ibm-runtime-mcp-server/`](./qiskit-ibm-runtime-mcp-server/) |
+| **Qiskit IBM Runtime** | Accounts, instances, usage, backends, qubit layouts, and workloads (jobs, sessions, and batches) on IBM Quantum Platform, and running OpenQASM 3 circuits with the Executor primitive after a free estimate and your confirmation. Without an API key, it searches and lists the IBM Quantum documentation and reads the public backends' calibration and topology | [`qiskit-ibm-runtime-mcp-server/`](./qiskit-ibm-runtime-mcp-server/) |
 | **Qiskit IBM Transpiler** | AI-optimized circuit routing and optimization via [qiskit-ibm-transpiler](https://github.com/Qiskit/qiskit-ibm-transpiler) | [`qiskit-ibm-transpiler-mcp-server/`](./qiskit-ibm-transpiler-mcp-server/) |
 | **Qiskit Docs** | Search and retrieve [Qiskit documentation](https://quantum.cloud.ibm.com/docs/), guides, and API references. No auth required. | [`qiskit-docs-mcp-server/`](./qiskit-docs-mcp-server/) |
 
@@ -206,7 +206,7 @@ npx @modelcontextprotocol/inspector uvx qiskit-ibm-runtime-mcp-server
 
 ## Examples
 
-Each server includes an `examples/` directory with a **Jupyter notebook** (`langchain_agent.ipynb`) and a **Python script** (`langchain_agent.py`) showing how to build AI agents with LangChain.
+Each server includes an `examples/` directory with a **Jupyter notebook** (`langchain_agent.ipynb`) and a **Python script** (`langchain_agent.py`) showing how to build AI agents with LangChain, using LangChain's built-in MCP support (`MCPAdapter`, installed with `pip install "langchain[mcp]"`). From the repository root, `uv sync --group examples` installs everything the examples need.
 
 The root [`examples/`](./examples/) directory contains a multi-agent **Quantum Volume Finder** that orchestrates multiple MCP servers to find the highest achievable Quantum Volume on IBM Quantum hardware. See the [examples README](./examples/README.md) for details.
 

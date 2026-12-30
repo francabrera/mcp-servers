@@ -20,7 +20,7 @@ classifiers = [
 requires-python = ">=3.10,<3.14"
 
 dependencies = [
-    "fastmcp>=3.2.0,<4",
+    "fastmcp>=3.2.0,<5",
     "qiskit-ibm-transpiler>=0.15.0",
     "qiskit-ibm-runtime>=0.40.0",
     "nest-asyncio>=1.5.0",
@@ -81,8 +81,7 @@ test = [
     "pytest-cov>=4.1.0",
 ]
 examples = [
-    "langchain>=1.2.0",
-    "langchain-mcp-adapters>=0.1.0",
+    "langchain[mcp]>=1.7.1",
     "langchain-anthropic>=1.0.0",
     "python-dotenv>=1.0.0",
 ]

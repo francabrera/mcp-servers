@@ -1,0 +1,158 @@
+{
+ "results": [
+  {
+   "id": "docs_section-en-1123",
+   "url": "https://quantum.cloud.ibm.com/docs/en/guides/configure-qiskit-local#user-configuration-file",
+   "pageTitle": "Configure the Qiskit SDK locally",
+   "module": "documentation",
+   "section": "Guides",
+   "language": "en",
+   "title": "User configuration file",
+   "text": "…state_drawer = hinton\n<em>transpile</em>_<em>optimization</em>_<em>level</em> = 3\nparallel…"
+  },
+  {
+   "id": "docs_section-en-2228",
+   "url": "https://quantum.cloud.ibm.com/docs/en/guides/set-optimization#optimization-level-in-action",
+   "pageTitle": "Set transpiler optimization level",
+   "module": "documentation",
+   "section": "Guides",
+   "language": "en",
+   "title": "<em>Optimization</em> <em>level</em> in action",
+   "text": "…Repeat for <em>optimization</em> <em>level</em> 1:\n\nfrom qiskit.<em>transpiler</em> import generate…"
+  },
+  {
+   "id": "docs_section-en-3046",
+   "url": "https://quantum.cloud.ibm.com/docs/en/tutorials/propagated-noise-absorption#connect-to-the-backend-and-transpile-to-an-isa-circuit",
+   "pageTitle": "Improve expectation values with propagated noise absorption (PNA)",
+   "module": "tutorials",
+   "section": "Tutorials",
+   "language": "en",
+   "title": "Connect to the backend and <em>transpile</em> to an ISA circuit",
+   "text": "…We then <em>transpile</em> with\n<em>optimization</em>_<em>level</em>=0 and pin this chain…"
+  },
+  {
+   "id": "docs_section-en-2832",
+   "url": "https://quantum.cloud.ibm.com/docs/en/tutorials/nishimori-phase-transition#step-2-optimize-problem-for-quantum-hardware-execution",
+   "pageTitle": "Nishimori phase transition",
+   "module": "tutorials",
+   "section": "Tutorials",
+   "language": "en",
+   "title": "Step 2: Optimize problem for quantum hardware execution",
+   "text": "…setting <em>transpile</em> options\ngem_exp.set_<em>transpile</em>_options(\n    <em>optimization</em>_<em>level</em>=1…"
+  },
+  {
+   "id": "learning_section-en-1203",
+   "url": "https://quantum.cloud.ibm.com/learning/en/courses/utility-scale-quantum-computing/quantum-circuit-optimization#31-draw-the-entire-qiskit-transpilation-flow",
+   "pageTitle": "Quantum circuit optimization",
+   "module": "learning",
+   "section": "Courses / Utility-scale quantum computing",
+   "language": "en",
+   "title": "3.1 Draw the entire Qiskit transpilation flow",
+   "text": "…steps in the <em>transpile</em>() call\n# for <em>optimization</em> <em>level</em> 1\npm…"
+  },
+  {
+   "id": "docs_section-en-2404",
+   "url": "https://quantum.cloud.ibm.com/docs/en/tutorials/approximate-quantum-compilation-for-time-evolution#step-2-optimize-problem-for-quantum-hardware-execution",
+   "pageTitle": "Approximate quantum compilation for time evolution circuits",
+   "module": "tutorials",
+   "section": "Tutorials",
+   "language": "en",
+   "title": "Step 2: Optimize problem for quantum hardware execution",
+   "text": "…<em>optimization</em>_<em>level</em>=3\n)\n\n# <em>Transpile</em> the AQC-optimized circuit (compressed + subsequent step…"
+  },
+  {
+   "id": "docs_section-en-1348",
+   "url": "https://quantum.cloud.ibm.com/docs/en/guides/executor-input-output#example-create-a-quantumprogram-with-two-different-tasks",
+   "pageTitle": "Executor inputs and outputs",
+   "module": "documentation",
+   "section": "Guides",
+   "language": "en",
+   "title": "Example: Create a QuantumProgram with two different tasks",
+   "text": "…<em>optimization</em>_<em>level</em>=0\n)\n\n# <em>Transpile</em> the circuit\nisa_circuit = preset_pass…"
+  },
+  {
+   "id": "learning_section-en-1020",
+   "url": "https://quantum.cloud.ibm.com/learning/en/courses/tools-for-quantum-advantage/error-mitigation#zne-built-into-estimator",
+   "pageTitle": "Error mitigation",
+   "module": "learning",
+   "section": "Courses / Tools for quantum advantage",
+   "language": "en",
+   "title": "ZNE built into Estimator",
+   "text": "…real,\n    <em>optimization</em>_<em>level</em>=1,\n)\n\n\n\n<em>Transpile</em> the circuit and apply the layout…"
+  },
+  {
+   "id": "learning_section-en-1166",
+   "url": "https://quantum.cloud.ibm.com/learning/en/courses/utility-scale-quantum-computing/error-mitigation#32-transpile-the-circuits",
+   "pageTitle": "Error mitigation",
+   "module": "learning",
+   "section": "Courses / Utility-scale quantum computing",
+   "language": "en",
+   "title": "3.2 <em>Transpile</em> the circuits",
+   "text": "…backend with <em>optimization</em>\n(<em>optimization</em>_<em>level</em>=1).\n\nfrom qiskit.<em>transpiler</em>.preset_passmanagers…"
+  },
+  {
+   "id": "docs_section-en-1193",
+   "url": "https://quantum.cloud.ibm.com/docs/en/guides/defaults-and-configuration-options#next-steps",
+   "pageTitle": "Transpilation default settings and configuration options",
+   "module": "documentation",
+   "section": "Guides",
+   "language": "en",
+   "title": "Next steps",
+   "text": "…to Set the <em>optimization</em> <em>level</em>.\n * Visit the <em>Transpile</em> with pass…"
+  },
+  {
+   "id": "docs_section-en-3522",
+   "url": "https://quantum.cloud.ibm.com/docs/en/tutorials/transpilation-optimizations-with-sabre#prerequisites",
+   "pageTitle": "Transpilation optimization with SABRE",
+   "module": "tutorials",
+   "section": "Tutorials",
+   "language": "en",
+   "title": "Prerequisites",
+   "text": "…and routing stages\n * Configure preset pass managers: customizing <em>optimization</em> <em>level</em>s"
+  },
+  {
+   "id": "qiskit-ibm-transpiler_current_section-en-149",
+   "url": "https://quantum.cloud.ibm.com/docs/en/api/qiskit-ibm-transpiler/transpiler-service-transpiler-service#transpilerservice",
+   "pageTitle": "TranspilerService (latest version)",
+   "module": "api",
+   "section": "Qiskit Transpiler Service",
+   "language": "en",
+   "title": "TranspilerService",
+   "text": "class\nqiskit_ibm_<em>transpiler</em>.<em>transpiler</em>_service.TranspilerService(<em>optimization</em>_<em>level</em>,\nai=…",
+   "package": "qiskit-ibm-transpiler",
+   "package-version": "current"
+  },
+  {
+   "id": "docs_section-en-1119",
+   "url": "https://quantum.cloud.ibm.com/docs/en/guides/configure-qiskit-local#available-options",
+   "pageTitle": "Configure the Qiskit SDK locally",
+   "module": "documentation",
+   "section": "Guides",
+   "language": "en",
+   "title": "Available options",
+   "text": "…used.\n * <em>transpile</em>_<em>optimization</em>_<em>level</em>: Change the default <em>optimization</em> <em>level</em> for…"
+  },
+  {
+   "id": "docs_section-en-2117",
+   "url": "https://quantum.cloud.ibm.com/docs/en/guides/run-jobs-session#close-a-session",
+   "pageTitle": "Run jobs in a session",
+   "module": "documentation",
+   "section": "Guides",
+   "language": "en",
+   "title": "Close a <em>session</em>",
+   "text": "A <em>session</em> automatically closes when it exits the context manager…"
+  },
+  {
+   "id": "docs_heading-en-2212",
+   "url": "https://quantum.cloud.ibm.com/docs/en/guides/run-jobs-session#close-a-session",
+   "pageTitle": "Run jobs in a session",
+   "module": "documentation",
+   "section": "Guides",
+   "language": "en",
+   "title": "Close a <em>session</em>",
+   "text": "A session automatically closes when it exits the context manager",
+   "level": "3"
+  }
+ ],
+ "githubLink": "https://github.com/search?q=transpile+optimization+level+org%3AQiskit&type=code"
+}

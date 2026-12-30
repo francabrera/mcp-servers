@@ -80,7 +80,7 @@ pip install qiskit-ibm-transpiler-mcp-server
 
 ```bash
 # Core dependencies
-pip install langchain langchain-mcp-adapters python-dotenv
+pip install "langchain[mcp]" python-dotenv
 
 # Install at least ONE of the following based on your preferred LLM provider(s):
 pip install langchain-openai       # For OpenAI
@@ -180,7 +180,7 @@ python langchain_agent.py --provider anthropic --model claude-3-haiku-20240307
 
 Once running, you can ask the agent questions like:
 
-- "Route my bell state circuit for ibm_brisbane"
+- "Route my bell state circuit for ibm_kingston"
 - "Optimize my clifford circuit using AI synthesis"
 - "Apply AI routing and then Clifford synthesis to this circuit"
 - "What AI synthesis passes are available?"
@@ -224,7 +224,7 @@ async def main():
         agent = await create_transpiler_agent_with_session(session, provider="openai")
 
         # Run queries
-        query = f"Route this circuit for ibm_brisbane:\n{SAMPLE_BELL_STATE}"
+        query = f"Route this circuit for ibm_kingston:\n{SAMPLE_BELL_STATE}"
         response = await run_agent_query(agent, query)
         print(response)
 
@@ -238,27 +238,24 @@ You can modify the system prompt or use a different LLM by creating your own age
 ```python
 import asyncio
 import os
+from fastmcp.client.transports import StdioTransport
 from langchain.agents import create_agent
-from langchain_mcp_adapters.client import MultiServerMCPClient
-from langchain_mcp_adapters.tools import load_mcp_tools
+from langchain.mcp import MCPAdapter
 from langchain_openai import ChatOpenAI
 
 async def create_custom_agent():
-    # Configure MCP client
-    mcp_client = MultiServerMCPClient({
-        "qiskit-ibm-transpiler": {
-            "transport": "stdio",
-            "command": "qiskit-ibm-transpiler-mcp-server",
-            "args": [],
-            "env": {
-                "QISKIT_IBM_TOKEN": os.getenv("QISKIT_IBM_TOKEN", ""),
-            },
-        }
-    })
+    # Configure the MCP adapter
+    adapter = MCPAdapter(
+        StdioTransport(
+            command="qiskit-ibm-transpiler-mcp-server",
+            args=[],
+            env={"QISKIT_IBM_TOKEN": os.getenv("QISKIT_IBM_TOKEN", "")},
+        )
+    )
 
-    # Use persistent session for efficient tool calls
-    async with mcp_client.session("qiskit-ibm-transpiler") as session:
-        tools = await load_mcp_tools(session)
+    # Keep one connection open for efficient tool calls
+    async with adapter:
+        tools = await adapter.list_tools()
 
         # Custom system prompt
         system_prompt = "You are a quantum circuit optimization expert..."
@@ -266,7 +263,7 @@ async def create_custom_agent():
         llm = ChatOpenAI(model="gpt-5.2", temperature=0)
         agent = create_agent(llm, tools, system_prompt=system_prompt)
 
-        # Use the agent within the session context
+        # Use the agent inside the async with block
         # ... your agent logic here ...
 
 asyncio.run(create_custom_agent())
@@ -289,4 +286,4 @@ asyncio.run(create_custom_agent())
 **"Circuit not optimizing"**
 - Ensure your QASM circuit is valid QASM 3.0 syntax
 - Check that the circuit contains gates supported by the synthesis pass
-- Try a different backend (ibm_brisbane, ibm_fez, ibm_sherbrooke)
+- Try a different backend (ibm_kingston, ibm_fez)

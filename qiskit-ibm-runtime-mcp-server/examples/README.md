@@ -1,256 +1,160 @@
-# Qiskit IBM Runtime MCP Server Examples
+# qiskit-ibm-runtime-mcp-server examples
 
-This directory contains examples demonstrating how to build AI agents that interact with IBM Quantum services through the **qiskit-ibm-runtime-mcp-server**.
-
-## Available Examples
+These examples build a LangChain agent that uses the qiskit-ibm-runtime-mcp-server server to work with the
+IBM Quantum Platform. The agent connects to the server over MCP (Model Context Protocol).
 
 | File | Description |
 |------|-------------|
-| [`langchain_agent.ipynb`](langchain_agent.ipynb) | **Jupyter Notebook** - Interactive tutorial with step-by-step examples |
-| [`langchain_agent.py`](langchain_agent.py) | **Python Script** - Command-line agent with multiple LLM provider support |
+| [`langchain_agent.ipynb`](langchain_agent.ipynb) | Jupyter notebook. A step-by-step tutorial. |
+| [`langchain_agent.py`](langchain_agent.py) | Python script. A command-line agent that supports several LLM providers. |
 
-## LangChain Agent Example
+## What the agent can do
 
-The examples show how to create an AI agent using LangChain that connects to the qiskit-ibm-runtime-mcp-server via the Model Context Protocol (MCP).
+The agent can use every tool the server has: accounts and plans, instances, usage analytics,
+jobs and sessions, backends and calibration, qubit layouts, charts, and the IBM Quantum
+documentation. The [README](../README.md#what-you-can-ask) has example prompts, and the
+[reference](../docs/README.md#available-tools) lists the tools.
 
-### Quick Start with Jupyter Notebook
+## Supported LLM providers
 
-For an interactive experience, open the notebook:
+| Provider | Package | Required environment variables |
+|----------|---------|--------------------------------|
+| OpenAI | `langchain-openai` | `OPENAI_API_KEY` |
+| Anthropic | `langchain-anthropic` | `ANTHROPIC_API_KEY` |
+| Google | `langchain-google-genai` | `GOOGLE_API_KEY` |
+| Ollama | `langchain-ollama` | None (runs locally) |
+| Watsonx | `langchain-ibm` | `WATSONX_APIKEY`, `WATSONX_PROJECT_ID` |
+| OpenAI-compatible | `langchain-openai` | `OPENAI_COMPATIBLE_BASE_URL` |
+| OpenAI-completions | `langchain-openai` | `OPENAI_COMPATIBLE_BASE_URL` |
 
-```bash
-jupyter notebook langchain_agent.ipynb
-```
+The examples have no default model, because model names change often. Choose a model your
+provider offers that supports tool calling, and pass it with `--model` or set `LLM_MODEL`.
 
-The notebook includes:
-- Step-by-step setup instructions
-- Multiple LLM provider options (just run the cell for your provider)
-- Interactive examples for listing backends, finding the least busy backend, and more
-- A custom query cell for your own questions
+The `openai-completions` provider uses the legacy `/completions` endpoint. This endpoint does
+not support native tool calling, so the agent can do less with it.
 
-### Features
-
-The agent can:
-
-- Set up IBM Quantum account credentials
-- List available quantum backends
-- Find the least busy backend
-- Get detailed backend properties
-- List and manage quantum jobs
-
-### Supported LLM Providers
-
-| Provider | Package | Default Model | API Key Required |
-|----------|---------|---------------|------------------|
-| OpenAI | `langchain-openai` | gpt-5.2 | Yes (`OPENAI_API_KEY`) |
-| Anthropic | `langchain-anthropic` | claude-sonnet-4-5-20250929 | Yes (`ANTHROPIC_API_KEY`) |
-| Google | `langchain-google-genai` | gemini-3-pro-preview | Yes (`GOOGLE_API_KEY`) |
-| Ollama | `langchain-ollama` | llama3.3 | No (runs locally) |
-| Watsonx | `langchain-ibm` | ibm/granite-4-h-small | Yes (`WATSONX_APIKEY`, `WATSONX_PROJECT_ID`) |
-| OpenAI-compatible | `langchain-openai` | granite-qiskit | Yes (`OPENAI_COMPATIBLE_BASE_URL`) |
-| OpenAI-completions | `langchain-openai` | granite-qiskit | Yes (`OPENAI_COMPATIBLE_BASE_URL`)* |
-
-> **Note:** The `openai-completions` provider uses the legacy `/completions` endpoint which does not support native tool calling. Agent functionality may be limited.
-
-### Architecture
+## Architecture
 
 ```
-┌─────────────┐     MCP Protocol     ┌──────────────────────────────────┐
-│  LangChain  │ ◄──────────────────► │ qiskit-ibm-runtime-mcp-server    │
+┌─────────────┐         MCP          ┌──────────────────────────────────┐
+│  LangChain  │ ◄──────────────────► │  qiskit-ibm-runtime-mcp-server   │
 │    Agent    │                      │                                  │
 └─────────────┘                      │  ┌────────────────────────────┐  │
-                                     │  │   qiskit-ibm-runtime       │  │
+                                     │  │ IAM + Quantum Compute API  │  │
                                      │  └────────────────────────────┘  │
                                      │               │                  │
                                      └───────────────│──────────────────┘
                                                      ▼
                                             ┌─────────────────┐
                                             │  IBM Quantum    │
-                                            │    Cloud        │
+                                            │   Platform      │
                                             └─────────────────┘
 ```
 
-### Prerequisites
+## Setup
 
-1. **Python 3.10+**
+1. Install the MCP server with `pip install qiskit-ibm-runtime-mcp-server` (see
+   [Install](../README.md#install) in the main README), and make sure the
+   `qiskit-ibm-runtime-mcp-server` command is on your `PATH`. The examples need Python 3.11 or
+   later.
 
-2. **Install the MCP server:**
+2. Install the LangChain packages, plus at least one provider package:
+
+   ```bash
+   pip install "langchain[mcp]" python-dotenv
+
+   pip install langchain-openai       # OpenAI, OpenAI-compatible, OpenAI-completions
+   pip install langchain-anthropic    # Anthropic Claude
+   pip install langchain-google-genai # Google Gemini
+   pip install langchain-ollama       # Local Ollama
+   pip install langchain-ibm          # IBM Watsonx
+   ```
+
+3. Set the environment variables, or put them in a `.env` file:
+
+   ```bash
+   # Required. The model your provider runs, unless you pass --model to the script.
+   export LLM_MODEL="your-model-name"
+
+   # Required. The server exchanges this key for IAM bearer tokens.
+   export IBM_CLOUD_API_KEY="your-ibm-cloud-api-key"
+
+   # Recommended. The default instance CRN (Cloud Resource Name). If you do not set it,
+   # each instance-scoped tool call needs an instance_crn. To find your CRNs, call
+   # instance_list, or open Instances at https://quantum.cloud.ibm.com/.
+   export IBM_QUANTUM_SERVICE_CRN="your-instance-crn"
+
+   # The key for your LLM provider. Ollama needs no key.
+   export OPENAI_API_KEY="your-openai-api-key"
+   export ANTHROPIC_API_KEY="your-anthropic-api-key"
+   export GOOGLE_API_KEY="your-google-api-key"
+
+   # Watsonx. WATSONX_URL is optional, and the value below is the default.
+   export WATSONX_APIKEY="your-watsonx-api-key"
+   export WATSONX_PROJECT_ID="your-project-id"
+   export WATSONX_URL="https://us-south.ml.cloud.ibm.com"
+
+   # OpenAI-compatible and OpenAI-completions. The API key is optional.
+   export OPENAI_COMPATIBLE_BASE_URL="https://your-api-endpoint.com/v1"
+   export OPENAI_COMPATIBLE_API_KEY="your-api-key"
+   ```
+
+To get an IBM Cloud API key:
+
+1. Log in to the [IBM Cloud console](https://cloud.ibm.com/).
+2. Go to **Manage → Access (IAM) → API keys**.
+3. Create a personal API key, or use an existing one.
+
+## Running the notebook
 
 ```bash
-pip install qiskit-ibm-runtime-mcp-server
+jupyter notebook langchain_agent.ipynb
 ```
 
-3. **Install LangChain dependencies:**
+Set `MODEL` in the notebook, or `LLM_MODEL` in your environment. The notebook has a cell for
+each LLM provider, so run only the cell for your provider. It also
+has example queries and a cell for your own questions.
 
-```bash
-# Core dependencies
-pip install langchain langchain-mcp-adapters python-dotenv
-
-# Install at least ONE of the following based on your preferred LLM provider(s):
-pip install langchain-openai       # For OpenAI, OpenAI-compatible, OpenAI-completions
-pip install langchain-anthropic    # For Anthropic Claude
-pip install langchain-google-genai # For Google Gemini
-pip install langchain-ollama       # For local Ollama
-pip install langchain-ibm          # For IBM Watsonx
-```
-
-4. **Set up environment variables:**
-
-```bash
-# IBM Quantum token (required for all providers)
-export QISKIT_IBM_TOKEN="your-ibm-quantum-token"
-
-# IBM Quantum instance (HIGHLY RECOMMENDED for faster startup)
-# Without this, the service searches all instances which is slow (~10-30 seconds).
-# With instance set, startup is ~2-3 seconds.
-# Find your available instances by running:
-#   python -c "from qiskit_ibm_runtime import QiskitRuntimeService; s = QiskitRuntimeService(); print([i['name'] for i in s.instances()])"
-# Or at: https://quantum.ibm.com/ -> Administration -> Instances
-export QISKIT_IBM_RUNTIME_MCP_INSTANCE="your-instance-name"
-
-# LLM API key (depends on provider)
-export OPENAI_API_KEY="your-openai-api-key"       # For OpenAI
-export ANTHROPIC_API_KEY="your-anthropic-api-key" # For Anthropic
-export GOOGLE_API_KEY="your-google-api-key"       # For Google
-# No API key needed for Ollama (runs locally)
-
-# For Watsonx
-export WATSONX_APIKEY="your-watsonx-api-key"
-export WATSONX_PROJECT_ID="your-project-id"
-export WATSONX_URL="https://us-south.ml.cloud.ibm.com"  # Optional, this is the default
-
-# For OpenAI-compatible or OpenAI-completions providers
-export OPENAI_COMPATIBLE_BASE_URL="https://your-api-endpoint.com/v1"
-export OPENAI_COMPATIBLE_API_KEY="your-api-key"  # Optional if not required
-```
-
-Or create a `.env` file:
-
-```env
-QISKIT_IBM_TOKEN=your-ibm-quantum-token
-QISKIT_IBM_RUNTIME_MCP_INSTANCE=your-instance-name  # Recommended for faster startup
-OPENAI_API_KEY=your-openai-api-key
-
-# For Watsonx
-WATSONX_APIKEY=your-watsonx-api-key
-WATSONX_PROJECT_ID=your-project-id
-
-# For OpenAI-compatible APIs
-OPENAI_COMPATIBLE_BASE_URL=https://your-api-endpoint.com/v1
-OPENAI_COMPATIBLE_API_KEY=your-api-key
-```
-
-### Getting Your IBM Quantum Token
-
-1. Create an account at [IBM Quantum](https://quantum.ibm.com/)
-2. Navigate to your account settings
-3. Copy your API token
-
-### Running the Example
-
-**Interactive mode with OpenAI (default):**
+## Running the script
 
 ```bash
 cd examples
-python langchain_agent.py
-```
 
-**With Anthropic Claude:**
+# Interactive mode. The default provider is OpenAI.
+python langchain_agent.py --model your-model-name
 
-```bash
-python langchain_agent.py --provider anthropic
-```
+# Another provider
+python langchain_agent.py --provider anthropic --model your-model-name
+python langchain_agent.py --provider google --model your-model-name
+python langchain_agent.py --provider watsonx --model your-model-id
 
-**With Google Gemini:**
+# Local Ollama. First pull the model with "ollama pull your-model-name".
+python langchain_agent.py --provider ollama --model your-model-name
 
-```bash
-python langchain_agent.py --provider google
-```
+# An OpenAI-compatible API, such as vLLM (/chat/completions)
+python langchain_agent.py --provider openai-compatible --model your-model-name
 
-**With local Ollama (no API key needed):**
+# The legacy /completions endpoint (no native tool calling)
+python langchain_agent.py --provider openai-completions --model your-model-name
 
-```bash
-# First, make sure Ollama is running with a model pulled
-# ollama pull llama3.3
-python langchain_agent.py --provider ollama --model llama3.3
-```
-
-**With IBM Watsonx:**
-
-```bash
-python langchain_agent.py --provider watsonx
-# Or with a specific model
-python langchain_agent.py --provider watsonx --model ibm/granite-4-h-small
-```
-
-**With OpenAI-compatible API (e.g., Qiskit Code Assistant, vLLM):**
-
-```bash
-# Uses /chat/completions endpoint (supports tool calling)
-python langchain_agent.py --provider openai-compatible --model granite-qiskit
-```
-
-**With OpenAI-completions API (legacy /completions endpoint):**
-
-```bash
-# Note: Limited agent support - no native tool calling
-python langchain_agent.py --provider openai-completions --model granite-qiskit
-```
-
-**Single query mode:**
-
-```bash
+# Run one query and exit, with the model from LLM_MODEL
+export LLM_MODEL=your-model-name
 python langchain_agent.py --single
 python langchain_agent.py --provider anthropic --single
 ```
 
-**Custom model:**
+Example questions:
 
-```bash
-python langchain_agent.py --provider openai --model gpt-4-turbo
-python langchain_agent.py --provider anthropic --model claude-3-haiku-20240307
-```
+- "What quantum backends are available on my instance?"
+- "Is ibm_kingston operational right now?"
+- "Show me my recent quantum jobs."
+- "What's the status of job abc123?"
+- "How much usage do I have left on this instance?"
+- "List the accounts I have access to."
 
-### Example Interactions
+## Using the script as a library
 
-Once running, you can ask the agent questions like:
-
-- "Set up my IBM Quantum account"
-- "What quantum backends are available?"
-- "Which backend has the least queue right now?"
-- "Tell me about the ibm_brisbane backend"
-- "Show me my recent quantum jobs"
-- "What are the properties of the least busy backend?"
-
-### Available MCP Tools
-
-The agent has access to these tools provided by the MCP server:
-
-| Tool | Description |
-|------|-------------|
-| `setup_ibm_quantum_account_tool` | Set up IBM Quantum account with credentials |
-| `list_backends_tool` | List all available quantum backends |
-| `least_busy_backend_tool` | Find the least busy operational backend |
-| `get_backend_properties_tool` | Get detailed properties of a specific backend |
-| `get_backend_calibration_tool` | Get calibration data (T1, T2, error rates) for a backend |
-| `get_coupling_map_tool` | Get qubit connectivity map for a backend |
-| `find_optimal_qubit_chains_tool` | Find optimal linear qubit chains based on calibration data |
-| `find_optimal_qv_qubits_tool` | Find optimal qubit subgraphs for Quantum Volume experiments |
-| `run_estimator_tool` | Run a circuit with EstimatorV2 (compute expectation values) |
-| `run_sampler_tool` | Run a circuit with SamplerV2 (measurement sampling) |
-| `list_my_jobs_tool` | List user's recent quantum jobs |
-| `get_job_status_tool` | Get status of a specific job |
-| `get_job_results_tool` | Retrieve results from a completed job |
-| `cancel_job_tool` | Cancel a running or queued job |
-| `delete_saved_account_tool` | Delete a saved IBM Quantum account from disk |
-| `list_saved_accounts_tool` | List all saved IBM Quantum accounts |
-| `active_account_info_tool` | Get info about the currently active account |
-| `active_instance_info_tool` | Get the CRN of the active instance |
-| `available_instances_tool` | List all instances available to the active account |
-| `usage_info_tool` | Get usage statistics and quota for the active instance |
-
-### Using as a Library
-
-You can import and use the agent in your own async code:
+You can call the agent from your own async code:
 
 ```python
 import asyncio
@@ -260,83 +164,77 @@ from langchain_agent import (
     run_agent_query,
 )
 
-async def main():
-    # Use persistent session for efficient tool calls
-    mcp_client = get_mcp_client()
-    async with mcp_client.session("qiskit-ibm-runtime") as session:
-        agent = await create_quantum_agent_with_session(session, provider="openai")
 
-        # Run queries
+async def main():
+    # One session for all tool calls, so the server starts only once.
+    mcp_client = get_mcp_client()
+    async with mcp_client.session("qiskit-ibm-runtime-mcp-server") as session:
+        agent = await create_quantum_agent_with_session(
+            session, provider="openai", model="your-model-name"
+        )
         response = await run_agent_query(agent, "List all available quantum backends")
         print(response)
+
 
 asyncio.run(main())
 ```
 
-### Customizing the Agent
+## Customizing the agent
 
-You can modify the system prompt or use a different LLM by creating your own agent setup:
+To use your own system prompt or LLM, build the agent yourself:
 
 ```python
 import asyncio
 import os
+from fastmcp.client.transports import StdioTransport
 from langchain.agents import create_agent
-from langchain_mcp_adapters.client import MultiServerMCPClient
-from langchain_mcp_adapters.tools import load_mcp_tools
+from langchain.mcp import MCPAdapter
 from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.memory import InMemorySaver
+
 
 async def create_custom_agent():
-    # Configure MCP client
-    mcp_client = MultiServerMCPClient({
-        "qiskit-ibm-runtime": {
-            "transport": "stdio",
-            "command": "qiskit-ibm-runtime-mcp-server",
-            "args": [],
-            "env": {
-                "QISKIT_IBM_TOKEN": os.getenv("QISKIT_IBM_TOKEN", ""),
-                "QISKIT_IBM_RUNTIME_MCP_INSTANCE": os.getenv("QISKIT_IBM_RUNTIME_MCP_INSTANCE", ""),
+    adapter = MCPAdapter(
+        StdioTransport(
+            command="qiskit-ibm-runtime-mcp-server",
+            args=[],
+            env={
+                "IBM_CLOUD_API_KEY": os.getenv("IBM_CLOUD_API_KEY", ""),
+                "IBM_QUANTUM_SERVICE_CRN": os.getenv("IBM_QUANTUM_SERVICE_CRN", ""),
             },
-        }
-    })
+        )
+    )
 
-    # Use persistent session for efficient tool calls
-    async with mcp_client.session("qiskit-ibm-runtime") as session:
-        tools = await load_mcp_tools(session)
-
-        # Custom system prompt
+    # One connection for all tool calls, so the server starts only once.
+    async with adapter:
+        tools = await adapter.list_tools()
         system_prompt = "You are a quantum computing expert assistant..."
+        llm = ChatOpenAI(model="your-model-name", temperature=0)
+        # The checkpointer lets a run that stopped for a confirmation prompt resume
+        agent = create_agent(llm, tools, system_prompt=system_prompt, checkpointer=InMemorySaver())
+        # Use the agent inside the async with block.
 
-        llm = ChatOpenAI(model="gpt-5.2", temperature=0)
-        agent = create_agent(llm, tools, system_prompt=system_prompt)
-
-        # Use the agent within the session context
-        # ... your agent logic here ...
 
 asyncio.run(create_custom_agent())
 ```
 
-### Troubleshooting
+## Troubleshooting
 
 **"MCP server not found"**
-- Ensure `qiskit-ibm-runtime-mcp-server` is installed and available in your PATH
-- Try running `qiskit-ibm-runtime-mcp-server` directly to verify installation
+
+Make sure `qiskit-ibm-runtime-mcp-server` is installed and on your `PATH`. To check, run `qiskit-ibm-runtime-mcp-server`
+directly.
 
 **"Authentication failed"**
-- Verify your `QISKIT_IBM_TOKEN` is correct
-- Check that your IBM Quantum account is active
+
+Check that your `IBM_CLOUD_API_KEY` is correct and has not expired.
+
+**"missing_instance" errors**
+
+Set `IBM_QUANTUM_SERVICE_CRN` to a default instance CRN, or pass `instance_crn` on the tool call. To
+see the CRNs in your account, call `instance_list`.
 
 **"Connection timeout"**
-- The MCP server may take a few seconds to start
-- Check your network connection to IBM Quantum services
 
-**Slow startup (10-30+ seconds)**
-- Set `QISKIT_IBM_RUNTIME_MCP_INSTANCE` environment variable to skip instance lookup
-- Without an instance specified, the service searches all available instances
-- Find your available instances by running:
-  ```python
-  from qiskit_ibm_runtime import QiskitRuntimeService
-  service = QiskitRuntimeService()
-  print([i['name'] for i in service.instances()])
-  ```
-- Or find them at https://quantum.ibm.com/ → Administration → Instances
-- With instance set, startup typically takes 2-3 seconds
+The server can take a few seconds to start. If the timeout continues, check your network
+connection to IBM Cloud.

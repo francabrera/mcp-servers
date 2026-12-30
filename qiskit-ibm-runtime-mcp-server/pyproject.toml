@@ -1,16 +1,17 @@
 [project]
 name = "qiskit-ibm-runtime-mcp-server"
-version = "0.6.3"
-description = "MCP server for IBM Quantum computing services through Qiskit IBM Runtime"
-readme = "README.md"
+version = "1.0.0"
+description = "MCP server for IBM Quantum Platform: accounts, instances, usage, backends, and workloads"
+# The PyPI description is README.md with its relative links made absolute (see below).
+dynamic = ["readme"]
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 keywords = ["quantum", "qiskit", "ibm", "mcp", "ai", "quantum-computing"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -18,42 +19,27 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Physics",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
-requires-python = ">=3.10,<3.15"
+requires-python = ">=3.11,<3.15"
 dependencies = [
-    "fastmcp>=3.2.0,<4",
-    "qiskit-ibm-runtime>=0.40.0",
-    "qiskit-mcp-server",
+    "fastmcp>=4.0.0,<5",
+    "qiskit-ibm-runtime>=0.51.0",
+    # OpenQASM 3 import for the Executor tools (qiskit.qasm3.loads).
+    "qiskit-qasm3-import>=0.6",
+    "qiskit>=2.6.0",
+    "ibm-quantum-schemas>=0.12.20260921",
+    "numpy>=1.26.2",
+    "rustworkx>=0.15",
+    "plotext>=6.1,<7",
+    "httpx>=0.27.0",
+    "pyjwt>=2.8.0",
     "pydantic>=2.0.0",
+    "pydantic-settings>=2.0.0",
     "python-dotenv>=1.0.0",
-    "nest-asyncio>=1.5.0",
-]
-
-[tool.uv.sources]
-qiskit-mcp-server = { workspace = true }
-
-[project.optional-dependencies]
-dev = [
-    "ruff>=0.11.13",
-    "mypy>=1.15.0",
-    "pre-commit>=3.5.0",
-    "bandit[toml]>=1.7.0",
-]
-test = [
-    "pytest>=7.4.0",
-    "pytest-asyncio>=0.21.0",
-    "pytest-mock>=3.11.0",
-    "pytest-cov>=4.1.0",
-]
-examples = [
-    "langchain>=1.2.0",
-    "langchain-mcp-adapters>=0.1.0",
-    "python-dotenv>=1.0.0",
-    # LLM provider packages (install the one you need):
-    # langchain-openai, langchain-anthropic, langchain-google-genai,
-    # langchain-ollama, langchain-ibm
-]
-all = [
-    "qiskit-ibm-runtime-mcp-server[dev,test]",
+    "psutil>=5.9.0",
+    # samplomatic decodes job payloads and comes in through qiskit-ibm-runtime and
+    # ibm-quantum-schemas. 0.22 switched from orjson, which has unpatched critical
+    # vulnerabilities, to meteorjson, so do not let a resolver pick an older release.
+    "samplomatic>=0.22",
 ]
 
 [[project.authors]]
@@ -66,12 +52,45 @@ Repository = "https://github.com/Qiskit/mcp-servers"
 Documentation = "https://github.com/Qiskit/mcp-servers/tree/main/qiskit-ibm-runtime-mcp-server#readme"
 "Bug Tracker" = "https://github.com/Qiskit/mcp-servers/issues"
 
+[project.optional-dependencies]
+png = ["matplotlib>=3.8"]
+
 [build-system]
-requires = ["hatchling>=1.27.0"]
+requires = ["hatchling>=1.27.0", "hatch-fancy-pypi-readme>=24.1.0"]
 build-backend = "hatchling.build"
+
+# README.md links to files with relative paths, which work on GitHub but not on PyPI. Rewrite
+# them to the package folder in Qiskit/mcp-servers for the PyPI description only.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|#|mailto:)([^)]+)\)'
+replacement = '](https://github.com/Qiskit/mcp-servers/blob/main/qiskit-ibm-runtime-mcp-server/\1)'
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/qiskit_ibm_runtime_mcp_server"]
+
+# List what the sdist contains instead of taking the whole checkout. Hatchling only leaves out
+# what .gitignore names, so a build from a working checkout also picked up untracked files, such
+# as .claude/worktrees/ and downloaded calibration payloads, which once made the sdist 1.4 MB.
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/CHANGELOG.md",
+    "/LICENSE",
+    "/README.md",
+    "/RELEASE_NOTES.md",
+    "/mypy.ini",
+    "/pytest.ini",
+    "/ruff.toml",
+    "/server.json",
+    "/uv.lock",
+]
 
 [project.scripts]
 qiskit-ibm-runtime-mcp-server = "qiskit_ibm_runtime_mcp_server:main"
@@ -81,18 +100,15 @@ dev = [
     "ruff>=0.11.13",
     "mypy>=1.15.0",
     "bandit[toml]>=1.9.2",
+    "types-psutil>=7.2.2.20261206",
 ]
 test = [
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",
     "pytest-mock>=3.11.0",
     "pytest-cov>=4.1.0",
-]
-examples = [
-    "langchain>=1.2.0",
-    "langchain-mcp-adapters>=0.1.0",
-    "langchain-anthropic>=1.0.0",
-    "python-dotenv>=1.0.0",
+    "respx>=0.21.0",
+    "matplotlib>=3.8",
 ]
 
 # Bandit security configuration

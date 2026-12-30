@@ -168,31 +168,24 @@ Add to your Cline MCP settings:
 
 > **Note:** To run LangChain examples you will need to install the dependencies:
 > ```bash
-> pip install langchain-mcp-adapters langchain-openai langgraph
+> pip install "langchain[mcp]" langchain-openai
 > ```
 
 ```python
 import asyncio
 
-from langchain_mcp_adapters.client import MultiServerMCPClient
+from fastmcp.client.transports import StdioTransport
+from langchain.agents import create_agent
+from langchain.mcp import MCPAdapter
 from langchain_openai import ChatOpenAI
-from langgraph.prebuilt import create_react_agent
 
 async def main():
-    # Configure MCP client
-    async with MultiServerMCPClient(
-        {
-            "qiskit-docs": {
-                "command": "qiskit-docs-mcp-server",
-                "args": [],
-                "transport": "stdio",
-            }
-        }
-    ) as client:
+    # Configure the MCP adapter, and keep one connection open for every tool call
+    async with MCPAdapter(StdioTransport(command="qiskit-docs-mcp-server", args=[])) as adapter:
         # Create agent with LLM and MCP tools
-        agent = create_react_agent(
+        agent = create_agent(
             ChatOpenAI(model="gpt-4o"),
-            client.get_tools(),
+            await adapter.list_tools(),
         )
 
         # Query documentation

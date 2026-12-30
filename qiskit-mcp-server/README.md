@@ -159,17 +159,17 @@ for level in range(4):
 
 > **Note:** To run LangChain examples you will need to install the dependencies:
 > ```bash
-> pip install langchain langchain-mcp-adapters langchain-openai python-dotenv
+> pip install "langchain[mcp]" langchain-openai python-dotenv
 > ```
 
 ```python
 import asyncio
 import os
-from langchain.agents import create_agent
-from langchain_mcp_adapters.client import MultiServerMCPClient
-from langchain_mcp_adapters.tools import load_mcp_tools
-from langchain_openai import ChatOpenAI
 from dotenv import load_dotenv
+from fastmcp.client.transports import StdioTransport
+from langchain.agents import create_agent
+from langchain.mcp import MCPAdapter
+from langchain_openai import ChatOpenAI
 
 # Load environment variables (OPENAI_API_KEY, etc.)
 load_dotenv()
@@ -184,19 +184,12 @@ cx q[0], q[1];
 """
 
 async def main():
-    # Configure MCP client
-    mcp_client = MultiServerMCPClient({
-        "qiskit": {
-            "transport": "stdio",
-            "command": "qiskit-mcp-server",
-            "args": [],
-            "env": {},
-        }
-    })
+    # Configure the MCP adapter
+    adapter = MCPAdapter(StdioTransport(command="qiskit-mcp-server", args=[], env={}))
 
-    # Use persistent session for efficient tool calls
-    async with mcp_client.session("qiskit") as session:
-        tools = await load_mcp_tools(session)
+    # Keep one connection open for efficient tool calls
+    async with adapter:
+        tools = await adapter.list_tools()
 
         # Create agent with LLM
         llm = ChatOpenAI(model="gpt-5.2", temperature=0)

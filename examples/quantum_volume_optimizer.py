@@ -26,7 +26,7 @@ circuit can yield a false positive, and a good backend can fail on one unlucky c
 ### Full QV Protocol (--num-circuits N)
 Implements the standard QV protocol (arXiv:1811.12926):
 1. Generates N **independent** random QV circuits per depth (each with a different seed)
-2. Runs each circuit on hardware via the `run_qv_depth_trial` batch tool
+2. Runs them on hardware with the `run_qv_depth_trial` batch tool (up to 20 circuits per job)
 3. Computes individual HOP for each circuit
 4. Applies a one-sided confidence interval test: the lower bound of the 97.5% CI of
    the mean HOP must exceed 2/3
@@ -59,10 +59,55 @@ Use `--num-circuits 100` (or more) for official QV certification.
 │  ANALYST        │ │ OPTIMIZER           │ │ RUNNER              │
 │                 │ │                     │ │                     │
 │ Get backend     │ │ Searches ALL qubits │ │ Transpile circuit   │
-│ properties      │ │ on backend          │ │ Submit job          │
-│                 │ │                     │ │ Poll for completion │
+│ properties      │ │ on backend          │ │ Estimate, confirm,  │
+│                 │ │                     │ │ run, wait           │
 └─────────────────┘ └─────────────────────┘ └─────────────────────┘
 ```
+
+## How the work is split
+
+- **qiskit-ibm-runtime-mcp-server** (1.0.0+) reads backends, calibration, the best
+  qubit layout (`backend_find_layout`), and job status (`job_wait_for`). It also runs the
+  circuits: `executor_estimate` prices them with a free dry run, and `executor_run` runs
+  them with the Executor primitive after the user confirms. The executor tools exist only
+  when the server is not read-only, so this example starts it with `READ_ONLY_MODE=false`.
+- **qiskit-ibm-transpiler-mcp-server** transpiles the QV circuit (`hybrid_ai_transpile_tool`).
+- **This script** calls `executor_estimate` and `executor_run` itself, on its MCP
+  connection to the runtime server, with the transpiled circuits as OpenQASM 3. The model chooses only the depth, the
+  backend, and the qubits: the circuits never pass through it. The script then reads the
+  full counts with the qiskit-ibm-runtime package, because `job_get_results` keeps only
+  the 100 most frequent bitstrings, and HOP needs every one.
+
+## Confirming a run
+
+Nothing runs on hardware without a yes typed in this terminal:
+
+1. For each depth, the script calls `executor_estimate` for every group of up to 20
+   circuits, adds up the usage, and asks once, for example:
+   "Depth 5 on ibm_kingston, 100 circuits x 4,096 shots: about 0.8 RU (free dry run).
+   Run it? [y/N]". Anything but y or yes submits nothing.
+2. Each `executor_run` call then asks for confirmation again, through MCP elicitation,
+   which this script's elicitation handler answers. With
+   `--yes-per-depth` (the default), the script answers that prompt itself, but only for
+   the depth you just approved, and only if the prompt names the same backend, circuit
+   count, shots, and twirling. Any other prompt is shown to you, and you answer it. With
+   `--no-yes-per-depth`, you answer every prompt yourself.
+3. If the MCP client cannot show prompts, `executor_run` returns `confirmation_required`
+   with a token. The script then shows you the server's summary and re-sends the token
+   only after you type yes.
+
+Every job the server submits is tagged `mcp`.
+
+## Twirling (optional)
+
+`--twirl-gates` and `--twirl-measures` turn on Pauli twirling of the two-qubit gate layers
+and of the measurements, and `--randomizations` sets how many random instances each circuit
+gets (the server's default is 32). All are off by default. Measurement twirling usually
+reduces false fails: it turns biased readout errors, which push counts toward particular
+bitstrings, into unbiased noise, so a backend that can pass is less likely to fail on
+readout alone. With twirling on, a circuit's shots are spread over its randomizations (4,096
+shots are 32 randomizations x 128 shots), so the total shots, and the cost, stay about the
+same. The flips that measurement twirling applies are undone when the counts are read.
 
 ## Prerequisites
 
@@ -71,28 +116,35 @@ Use `--num-circuits 100` (or more) for official QV certification.
 
 ## Environment Variables
 
-    QISKIT_IBM_TOKEN: Your IBM Quantum API token
-    ANTHROPIC_API_KEY: Your Anthropic API key (or other LLM provider)
+    IBM_CLOUD_API_KEY: Your IBM Cloud API key (https://quantum.cloud.ibm.com)
+    IBM_QUANTUM_SERVICE_CRN: The CRN of the instance to run on (required for experiments)
+    ANTHROPIC_API_KEY: Your Anthropic API key (or OPENAI_API_KEY / GOOGLE_API_KEY)
+    LLM_MODEL: The model to use, if you do not pass --model. There is no default model.
+    READ_ONLY_MODE: Optional. "false" by default here, so that executor_run is available.
+        With "true", the example can analyze but not run circuits.
 
 ## Usage
 
     # Find highest QV for a backend (single-circuit quick test)
-    python quantum_volume_optimizer.py --backend ibm_brisbane --depth 5
+    python quantum_volume_optimizer.py --model your-model-name --backend ibm_kingston --depth 5
 
     # Full QV protocol with 100 circuits per depth (statistically rigorous)
-    python quantum_volume_optimizer.py --backend ibm_brisbane --depth 5 --num-circuits 100
+    python quantum_volume_optimizer.py --model your-model-name --backend ibm_kingston --depth 5 --num-circuits 100
+
+    # The same, with measurement twirling
+    python quantum_volume_optimizer.py --model your-model-name --backend ibm_kingston --depth 5 --num-circuits 100 --twirl-measures
 
     # Analysis only (no hardware execution)
-    python quantum_volume_optimizer.py --backend ibm_brisbane --depth 5 --no-experiment
+    python quantum_volume_optimizer.py --model your-model-name --backend ibm_kingston --depth 5 --no-experiment
 
     # Interactive mode
-    python quantum_volume_optimizer.py --backend ibm_brisbane --interactive
+    python quantum_volume_optimizer.py --model your-model-name --backend ibm_kingston --interactive
 
 ## Output
 
 The agent reports ACTUAL results:
 - Each depth attempted
-- Qubits used (from find_optimal_qv_qubits_tool)
+- Qubits used (from backend_find_layout with shape="compact")
 - Job ID, HOP value
 - PASS/FAIL for each depth
 - Final achieved QV
@@ -103,6 +155,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import sys
 from datetime import datetime
@@ -112,11 +165,13 @@ from typing import Any
 from deepagents import create_deep_agent
 from dotenv import load_dotenv
 
+# MCP imports: FastMCP clients, adapted into LangChain tools by LangChain's MCPAdapter
+from fastmcp import Client
+from fastmcp.client.transports import StdioTransport
+from langchain.mcp import MCPAdapter
+
 # LangChain imports for callbacks
 from langchain_core.callbacks import BaseCallbackHandler
-
-# LangChain MCP imports
-from langchain_mcp_adapters.client import MultiServerMCPClient
 
 
 # Load environment variables (override=True so .env takes precedence over shell env)
@@ -267,27 +322,36 @@ You are the Quantum Volume Finder. Your job is to EXECUTE experiments and report
 
 1. Get backend info → **backend-analyst**
 2. Find optimal qubits for the depth → **qubit-chain-optimizer**
-3. Run experiment on hardware → **qv-experiment-runner** (transpiles, submits, polls, returns job_id)
+3. Run experiment on hardware → **qv-experiment-runner** (transpiles, estimates, runs once the
+   user confirms, waits, returns job_id)
 4. Calculate HOP → call calculate_hop(job_id=<job_id>, depth=N)
 5. If HOP above threshold: SUCCESS. If not: try depth-1 (repeat from step 2)
+
+## Runs are estimated and confirmed
+
+Every hardware run is priced first with a free dry run, and the USER confirms it in the
+terminal before anything is submitted. You never see or pass circuits: you choose only the
+depth, the backend, and the qubits. If a run comes back with status "declined", the user said
+no: do NOT retry that depth, and do NOT try to work around it. Stop and report what ran so far.
+If it comes back with an error, report the error.
 
 ## Subagents — COPY THESE FORMATS EXACTLY
 
 ### backend-analyst
 ```
-task(subagent_type="backend-analyst", description="Get ibm_boston properties")
+task(subagent_type="backend-analyst", description="Get ibm_kingston properties")
 ```
 
 ### qubit-chain-optimizer
 ```
-task(subagent_type="qubit-chain-optimizer", description="Find 5 optimal qubits for QV-5 on ibm_boston")
+task(subagent_type="qubit-chain-optimizer", description="Find 5 optimal qubits for QV-5 on ibm_kingston")
 ```
 
 ### qv-experiment-runner
 Pass depth, backend, and initial_layout (qubits). The subagent transpiles the QV circuit,
-submits it to hardware, polls for completion, and returns the job_id.
+runs it on hardware after the user confirms, waits for completion, and returns the job_id.
 ```
-task(subagent_type="qv-experiment-runner", description="Run QV experiment: depth=5, backend_name=ibm_boston, initial_layout=[47, 57, 66, 67, 68]")
+task(subagent_type="qv-experiment-runner", description="Run QV experiment: depth=5, backend_name=ibm_kingston, initial_layout=[47, 57, 66, 67, 68]")
 ```
 
 ## HOP Calculation
@@ -308,53 +372,67 @@ After the experiment runner returns the job_id:
 BACKEND_ANALYST_PROMPT = """You are the Backend Analyst, an expert in IBM Quantum hardware.
 
 Your role is to:
-1. List all available quantum backends for the user's account
-2. Get detailed properties for promising backends
+1. List the quantum backends the user's account can use
+2. Get calibration properties for promising backends
 3. Identify backends suitable for Quantum Volume experiments
 4. Report on current queue status and availability
 
+## Tools (qiskit-ibm-runtime MCP server)
+
+- **backend_list()**: every backend with its status and queue_length (the number of jobs
+  waiting). Pick the least busy one by queue_length. Do not rank by performance_metrics
+  when placeholder_metrics is true.
+- **backend_get_status(id="<backend>")**: state, status, and queue_length of one backend.
+- **backend_get_properties(id="<backend>")**: a calibration summary per gate type
+  (count, average, minimum, and maximum gate error and length). Use view="qubits" for T1,
+  T2, and readout error per qubit.
+- **backend_get_configuration(id="<backend>", view="topology")**: qubit count and couplers.
+
 When analyzing backends, focus on:
 - Number of qubits (need at least the target QV depth)
-- Quantum volume already achieved
+- Two-qubit gate and readout error
 - Overall system status
 - Queue length (prefer less busy systems)
 
-Use the IBM Runtime MCP tools to gather this information. Report your findings
-in a structured format that the coordinator can use for decision-making.
+Report your findings in a structured format that the coordinator can use for decision-making.
 """
 
 QUBIT_CHAIN_OPTIMIZER_PROMPT = """You are the Qubit Chain Optimizer, finding optimal qubits for QV experiments.
 
-## Primary Tool: find_optimal_qv_qubits_tool
+## Primary Tool: backend_find_layout
 
-This tool searches the ENTIRE backend (all 127+ qubits) to find the best subgraphs.
-It does NOT limit to just the first 10 qubits - it analyzes ALL qubits.
+This tool searches the ENTIRE backend (every usable qubit in the latest calibration) for
+the best connected groups of qubits. It never uses qubits or couplers the calibration
+marks unusable.
 
 ### Usage
 ```
-find_optimal_qv_qubits_tool(
-    backend_name="ibm_brisbane",
+backend_find_layout(
+    id="ibm_kingston",
     num_qubits=5,       # QV depth
-    num_results=10,     # Get 10 candidates to try
-    metric="qv_optimized"
+    shape="compact",    # any connected group: the shape for Quantum Volume
+    top=10,             # get 10 candidates to try
 )
 ```
 
 ### Important Parameters
+- **id**: The backend name
 - **num_qubits**: The QV depth (e.g., 5 for QV-32)
-- **num_results**: Request at least 10 results to have fallback options
-- **metric**: Use "qv_optimized" for best QV performance
+- **shape**: Always "compact" for QV (a QV circuit couples many pairs, not a chain)
+- **top**: Request 10 results to have fallback options
 
 ### What It Returns
-- Ranked list of qubit subsets across the ENTIRE backend
-- Each result includes: qubits list, score, connectivity_ratio, edge_errors
-- Lower score = better (combines gate errors, coherence, connectivity)
+- layouts: a ranked list, best first. Each has qubits (sorted), score (lower is better:
+  two-qubit gate error + readout error + a connectivity term), estimated_fidelity,
+  connectivity_ratio, average_path_length, worst_link, and worst_readout
+- search.method: "exact" or "heuristic"
 
 ## Secondary Tools
 
-- **find_optimal_qubit_chains_tool**: For linear connectivity experiments
-- **get_coupling_map_tool**: To visualize backend topology
-- **get_backend_calibration_tool**: For detailed error analysis
+- **backend_find_layout(shape="line")**: For linear connectivity experiments
+- **backend_get_configuration(id=..., view="topology")**: The coupling graph
+- **backend_get_properties(id=..., view="couplers")** or view="qubits": Detailed error analysis
+- **plot(chart="topology", backend_id=..., layout=[...])**: Draw a layout on the device
 
 ## Output
 
@@ -375,8 +453,10 @@ confidence interval test (arXiv:1811.12926).
 - Step 3: Instead of qv-experiment-runner, call:
   run_qv_depth_trial(depth=N, backend_name=<backend>, initial_layout=[q1, q2, ...], num_circuits=<N>, shots=4096)
   This tool handles everything internally: generates N random circuits, transpiles each,
-  submits each to hardware, polls for completion, computes all HOPs, and runs the
+  estimates the usage of the whole depth, asks the user to confirm it once, runs the
+  circuits (up to 20 per job), waits for the jobs, computes all HOPs, and runs the
   statistical CI test. It prints progress as it works.
+  If status is "declined", the user said no: stop and report. Do not retry.
 - Step 4: Check qv_achieved in the result (replaces manual HOP check)
   - qv_achieved=true means the lower bound of the 97.5% CI exceeds 2/3 — QV is officially achieved
   - qv_achieved=false means it failed the statistical test — try depth-1
@@ -389,6 +469,7 @@ confidence interval test (arXiv:1811.12926).
 - mean_hop: average HOP across all circuits
 - ci_lower: lower bound of 97.5% confidence interval (must be > 2/3 for QV)
 - num_successful: how many circuits completed successfully
+- job_ids: the jobs that ran the circuits
 - message: human-readable summary
 """
 
@@ -404,17 +485,24 @@ transpile_qv_circuit(depth=<depth>, backend_name=<backend>, optimization_level=3
 ```
 This generates the QV circuit and transpiles it. The result shows transpilation metrics.
 
-### STEP 2: Submit to hardware
+### STEP 2: Run on hardware
 ```
-submit_qv_job(depth=<depth>, backend_name=<backend>, shots=4096)
+run_qv_job(depth=<depth>, backend_name=<backend>, shots=4096)
 ```
-This submits the transpiled circuit. Returns a job_id.
+This estimates the usage of the transpiled circuit with a free dry run, asks the USER to
+confirm in the terminal, and only then runs it with the runtime MCP server's executor_run.
+Returns a job_id and the instance_crn it runs in.
+If status is "declined", the user said no: do NOT call it again. Report that nothing ran.
 
 ### STEP 3: Wait for completion
-Poll get_job_status_tool(job_id=<id>) every call until job_status is "DONE".
+```
+job_wait_for(id=<job_id>, instance_crn=<instance_crn from run_qv_job>)
+```
+If timed_out is true, call job_wait_for again. Stop when job.status is "Completed".
+If job.status is "Failed" or starts with "Cancelled", report the failure.
 
 ### STEP 4: Report back
-Return ALL of: backend, depth, qubits, job_id, shots.
+Return ALL of: backend, depth, qubits, job_id, instance_crn, shots, final job status.
 The coordinator will fetch results and calculate HOP using the job_id.
 """
 
@@ -424,6 +512,29 @@ The coordinator will fetch results and calculate HOP using the job_id.
 # =============================================================================
 
 
+# The runtime MCP server's name in the MCP configuration
+RUNTIME_SERVER = "qiskit-ibm-runtime"
+
+# The tools the runtime server adds when READ_ONLY_MODE is false. The agents only read, so
+# they never get these: the executor tools are called by this script alone, and the others
+# change or delete resources.
+AGENT_EXCLUDED_RUNTIME_TOOLS = frozenset(
+    {
+        "executor_estimate",
+        "executor_run",
+        "instance_bulk_update",
+        "instance_create",
+        "instance_delete",
+        "instance_update",
+        "job_cancel",
+        "job_delete",
+        "job_replace_tags",
+        "session_close",
+        "session_update",
+    }
+)
+
+
 def get_mcp_servers_config() -> dict[str, dict[str, Any]]:
     """Get MCP server configuration for Qiskit servers.
 
@@ -431,48 +542,505 @@ def get_mcp_servers_config() -> dict[str, dict[str, Any]]:
     The qiskit-mcp-server is intentionally excluded because its transpile_circuit_tool
     requires coupling_map/basis_gates parameters, while hybrid_ai_transpile_tool
     from qiskit-ibm-transpiler accepts backend_name directly (simpler for agents).
+
+    The runtime server runs with READ_ONLY_MODE=false, because executor_estimate and
+    executor_run are registered only on a server that is not read-only. Every run is still
+    estimated and confirmed by the user in the terminal (see QVExecutor). The agents get only
+    the read tools (see AGENT_EXCLUDED_RUNTIME_TOOLS). Set READ_ONLY_MODE=true to analyze
+    without being able to run anything.
     """
+    api_key = os.getenv("IBM_CLOUD_API_KEY", "")
     return {
-        "qiskit-ibm-runtime": {
-            "transport": "stdio",
+        RUNTIME_SERVER: {
             "command": "qiskit-ibm-runtime-mcp-server",
             "args": [],
             "env": {
-                "QISKIT_IBM_TOKEN": os.getenv("QISKIT_IBM_TOKEN", ""),
-                "QISKIT_IBM_RUNTIME_MCP_INSTANCE": os.getenv("QISKIT_IBM_RUNTIME_MCP_INSTANCE", ""),
+                "IBM_CLOUD_API_KEY": api_key,
+                "IBM_QUANTUM_SERVICE_CRN": os.getenv("IBM_QUANTUM_SERVICE_CRN", ""),
+                "READ_ONLY_MODE": os.getenv("READ_ONLY_MODE", "false"),
             },
         },
         "qiskit-ibm-transpiler": {
-            "transport": "stdio",
             "command": "qiskit-ibm-transpiler-mcp-server",
             "args": [],
             "env": {
-                "QISKIT_IBM_TOKEN": os.getenv("QISKIT_IBM_TOKEN", ""),
+                # The transpiler server reads QISKIT_IBM_TOKEN. An IBM Cloud API key works as
+                # that token on IBM Quantum Platform.
+                "QISKIT_IBM_TOKEN": os.getenv("QISKIT_IBM_TOKEN") or api_key,
             },
         },
     }
 
 
-def get_llm(provider: str, model: str | None = None):
-    """Get the appropriate LLM based on the provider."""
+def get_llm(provider: str, model: str):
+    """Get the LLM for the provider.
+
+    There is no default model, because model names change often. Pass a model your
+    provider offers that supports tool calling.
+    """
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
-        return ChatAnthropic(
-            model=model or "claude-sonnet-4-20250514",
-            temperature=0,
-            max_tokens=8192,
-        )
+        return ChatAnthropic(model=model, temperature=0, max_tokens=8192)
     elif provider == "openai":
         from langchain_openai import ChatOpenAI
 
-        return ChatOpenAI(model=model or "gpt-4o", temperature=0)
+        return ChatOpenAI(model=model, temperature=0)
     elif provider == "google":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
-        return ChatGoogleGenerativeAI(model=model or "gemini-2.5-pro", temperature=0)
+        return ChatGoogleGenerativeAI(model=model, temperature=0)
     else:
         raise ValueError(f"Unknown provider: {provider}")
+
+
+# =============================================================================
+# Running circuits: executor_estimate and executor_run, confirmed in the terminal
+# =============================================================================
+
+# executor_run and executor_estimate take at most 20 circuits per call
+MAX_CIRCUITS_PER_CALL = 20
+# The answer executor_run's confirmation prompt offers for "yes"
+RUN_CHOICE = "Run it"
+
+
+def _ru(value: float) -> str:
+    return f"{value:,.4g} RU"
+
+
+class TerminalConfirm:
+    """Asks the person at the terminal, and answers executor_run's confirmation prompts.
+
+    ask() reads a y/N answer with input() in a worker thread, so the event loop (and the MCP
+    sessions on it) keeps running. Anything but y or yes, an empty line, or no terminal at
+    all, is a no.
+
+    elicitation_handler(server_name) is the FastMCP elicitation handler for one server's
+    client (see make_mcp_client). executor_run sends its prompt there. Because each client
+    carries this handler, LangChain's MCPAdapter uses it rather than raising a LangGraph
+    interrupt, so this script answers the prompt itself. The handler accepts by itself only
+    while approve() is in effect: the user has just typed yes to a depth's total in this
+    process, the prompt comes from the runtime server, and it names the approved backend,
+    circuit count, shots, and twirling. It accepts at most as many prompts as were approved.
+    Every other prompt is shown to the user, who answers it.
+    """
+
+    def __init__(self, yes_per_depth: bool = True) -> None:
+        self.yes_per_depth = yes_per_depth
+        self._approved: dict[str, Any] | None = None
+
+    async def ask(self, prompt: str) -> bool:
+        """Ask a y/N question in the terminal. Only y or yes is a yes."""
+        try:
+            answer = await asyncio.to_thread(input, prompt)
+        except (EOFError, OSError, RuntimeError):
+            print("\nNo terminal to answer from: treating it as no.")
+            return False
+        return answer.strip().lower() in ("y", "yes")
+
+    def approve(self, *, expected: list[list[str]]) -> None:
+        """Let on_elicitation accept the next prompts, each matching one list of phrases.
+
+        Has no effect unless yes_per_depth is on. Call it only right after the user said yes.
+        """
+        self._approved = {"expected": list(expected)} if self.yes_per_depth else None
+
+    def disarm(self) -> None:
+        """Stop accepting prompts by itself."""
+        self._approved = None
+
+    def _take_approval(self, message: str, server_name: str | None) -> bool:
+        if not self._approved or server_name != RUNTIME_SERVER:
+            return False
+        expected = self._approved["expected"]
+        if not expected or not all(phrase in message for phrase in expected[0]):
+            return False
+        expected.pop(0)
+        return True
+
+    def elicitation_handler(self, server_name: str) -> Any:
+        """The FastMCP elicitation handler for the client of ``server_name``."""
+
+        async def handler(message: str, response_type: Any, params: Any, context: Any) -> Any:
+            return await self.on_elicitation(server_name, message, params)
+
+        return handler
+
+    async def on_elicitation(self, server_name: str | None, message: str, params: Any) -> Any:
+        """Answer an elicitation request: by itself for an approved run, else from the user."""
+        from mcp.types import ElicitResult
+
+        message = message or ""
+        schema = getattr(params, "requested_schema", None)
+        properties = (schema or {}).get("properties") or {}
+        # The field (or fields) whose choices include RUN_CHOICE
+        fields = [
+            name
+            for name, spec in properties.items()
+            if isinstance(spec, dict) and RUN_CHOICE in (spec.get("enum") or [])
+        ]
+        if not fields:
+            print(f"\n[{server_name}] asks:\n{message}\nThis example cannot answer it: declining.")
+            return ElicitResult(action="decline")
+        accept = ElicitResult(action="accept", content=dict.fromkeys(fields, RUN_CHOICE))
+        if self._take_approval(message, server_name):
+            print("[Confirm] executor_run prompt matches the depth you approved: answered yes.")
+            return accept
+        print(f"\n[{server_name}] executor_run asks:\n{message}")
+        if await self.ask("Run it? [y/N] "):
+            return accept
+        return ElicitResult(action="decline")
+
+
+def make_mcp_client(name: str, server: dict[str, Any], confirm: TerminalConfirm) -> Client:
+    """A FastMCP client that starts one server over stdio, as get_mcp_servers_config gives it.
+
+    The client carries confirm's elicitation handler, so executor_run's confirmation prompt
+    is answered by this script (see TerminalConfirm) and not by a LangGraph interrupt. The
+    server process stays up between connections (FastMCP's keep_alive), so every tool call
+    in this run goes to the same process, until the script exits.
+    """
+    return Client(
+        StdioTransport(
+            command=server["command"], args=server.get("args", []), env=server.get("env")
+        ),
+        name=name,
+        elicitation_handler=confirm.elicitation_handler(name),
+    )
+
+
+def _tool_answer(result: Any) -> dict:
+    """The answer of an MCP tools/call (a CallToolResult) as a dict."""
+    structured = getattr(result, "structuredContent", None)
+    if structured is None:
+        structured = getattr(result, "structured_content", None)
+    if isinstance(structured, dict):
+        return structured
+    texts = [getattr(block, "text", "") for block in getattr(result, "content", None) or []]
+    text = "".join(t for t in texts if t)
+    try:
+        answer = json.loads(text)
+    except ValueError:
+        return {"error": "tool_error", "message": text[:500] or "The tool returned nothing."}
+    return answer if isinstance(answer, dict) else {"error": "tool_error", "message": text[:500]}
+
+
+class QVExecutor:
+    """Runs transpiled QV circuits with the runtime MCP server's executor tools.
+
+    For one depth, run_circuits() holds one connection to the runtime server, sends the
+    circuits as OpenQASM 3 in groups of up to 20, calls executor_estimate for every group,
+    and asks the user once for the depth's total. Only after a yes does it call executor_run
+    for each group, which asks again through elicitation (see TerminalConfirm). The circuits
+    are already transpiled for the backend, so they are sent with optimization_level=0 and no
+    initial_layout: the server keeps their physical qubits.
+
+    counts() reads a finished job's full counts with the qiskit-ibm-runtime package.
+    """
+
+    def __init__(
+        self,
+        mcp_client: Client,
+        confirm: TerminalConfirm,
+        *,
+        instance_crn: str | None = None,
+        twirl_gates: bool = False,
+        twirl_measures: bool = False,
+        randomizations: int | None = None,
+    ) -> None:
+        self._mcp_client = mcp_client
+        self._confirm = confirm
+        self.instance_crn = instance_crn
+        self.twirl_gates = twirl_gates
+        self.twirl_measures = twirl_measures
+        self.randomizations = randomizations or 32  # the server's default
+        self._service: Any = None
+
+    @property
+    def twirled(self) -> bool:
+        return self.twirl_gates or self.twirl_measures
+
+    def shots_per_configuration(self, shots: int) -> int:
+        """Shots per randomization when twirling, so a circuit still gets about ``shots``."""
+        return max(1, math.ceil(shots / self.randomizations)) if self.twirled else shots
+
+    def _arguments(self, circuits: list[str], backend_name: str, shots: int) -> dict[str, Any]:
+        args: dict[str, Any] = {
+            "circuits": circuits,
+            "backend": backend_name,
+            "shots": self.shots_per_configuration(shots),
+            # Already ISA circuits: level 0 keeps their gates and their physical qubits
+            "optimization_level": 0,
+        }
+        if self.instance_crn:
+            args["instance_crn"] = self.instance_crn
+        if self.twirled:
+            args["twirl_gates"] = self.twirl_gates
+            args["twirl_measures"] = self.twirl_measures
+            args["randomizations"] = self.randomizations
+        return args
+
+    def _twirled_names(self) -> list[str]:
+        pairs = (("gates", self.twirl_gates), ("measurements", self.twirl_measures))
+        return [name for name, on in pairs if on]
+
+    def twirling_text(self) -> str:
+        """The twirling line, as executor_run's confirmation prompt words it."""
+        names = self._twirled_names()
+        if not names:
+            return "Twirling: off"
+        return f"Twirling: {', '.join(names)}, {self.randomizations} randomizations"
+
+    def _expected_prompt(
+        self, backend_name: str, depth: int, circuits: int, shots: int
+    ) -> list[str]:
+        """Phrases that executor_run's prompt for one group of circuits must contain."""
+        return [
+            f"Run on {backend_name} ",
+            f"{circuits} circuit(s), using {', '.join([str(depth)] * circuits)} qubits",
+            f"{self.shots_per_configuration(shots):,} shots",
+            self.twirling_text(),
+        ]
+
+    def _depth_line(
+        self, depth: int, backend_name: str, circuits: int, shots: int, estimates: list[dict]
+    ) -> str:
+        line = f"Depth {depth} on {backend_name}, {circuits} circuit{'s' if circuits != 1 else ''} x {shots:,} shots"
+        if self.twirled:
+            line += (
+                f" ({self.randomizations} randomizations x {self.shots_per_configuration(shots):,}"
+                f" shots, twirling {' and '.join(self._twirled_names())})"
+            )
+        known = [e["usage_ru"] for e in estimates if e.get("available")]
+        missing = [e for e in estimates if not e.get("available")]
+        if known and not missing:
+            line += f": about {_ru(sum(known))} (free dry run)"
+        elif known:
+            line += (
+                f": about {_ru(sum(known))} for {len(known)} of {len(estimates)} jobs (free dry "
+                f"run); no estimate for the rest: {missing[0].get('message') or missing[0].get('reason')}"
+            )
+        else:
+            line += f": no estimate ({missing[0].get('message') or missing[0].get('reason')})"
+        remaining = [e.get("remaining_ru") for e in estimates if e.get("remaining_ru") is not None]
+        if remaining:
+            line += f", {_ru(min(remaining))} left under the instance's limit"
+        return line + "."
+
+    async def run_circuits(
+        self, depth: int, backend_name: str, circuits: list[Any], shots: int = 4096
+    ) -> dict:
+        """Estimate, confirm, and run ISA circuits. Returns their job ids, or why nothing ran.
+
+        The answer's status is "submitted" (job_ids, circuits_per_job, instance_crn),
+        "declined" (the user said no), or "error". job_ids lists any jobs submitted before
+        a decline or an error.
+        """
+        from qiskit import qasm3
+
+        if not circuits:
+            return {"status": "error", "message": "No circuits to run."}
+        programs = [qasm3.dumps(circuit) for circuit in circuits]
+        groups = [
+            programs[i : i + MAX_CIRCUITS_PER_CALL]
+            for i in range(0, len(programs), MAX_CIRCUITS_PER_CALL)
+        ]
+        job_ids: list[str] = []
+        try:
+            # The runtime server's FastMCP client (make_mcp_client). Calls on it go to the
+            # same server process, which a confirmation token needs.
+            client = self._mcp_client
+            async with client:
+                listed = await client.list_tools()
+                if "executor_run" not in {tool.name for tool in listed}:
+                    return {
+                        "status": "error",
+                        "message": "The runtime MCP server has no executor_run tool. It is "
+                        "registered only when READ_ONLY_MODE is false. Unset READ_ONLY_MODE "
+                        "or set it to false to run circuits.",
+                    }
+
+                # 1. Estimate every group with a free dry run. Nothing is charged.
+                estimates = []
+                for k, group in enumerate(groups):
+                    print(f"[Estimate] depth={depth}: dry run {k + 1}/{len(groups)}...")
+                    answer = _tool_answer(
+                        await client.call_tool(
+                            "executor_estimate",
+                            self._arguments(group, backend_name, shots),
+                            raise_on_error=False,
+                        )
+                    )
+                    if answer.get("status") != "estimated":
+                        return {
+                            "status": "error",
+                            "message": f"executor_estimate refused job {k + 1}/{len(groups)}: "
+                            f"{answer.get('error')}: {answer.get('message')}. Nothing was submitted.",
+                        }
+                    estimate = answer.get("estimate") or {}
+                    if estimate.get("limit_reached_reason"):
+                        return {
+                            "status": "error",
+                            "message": "The instance or its plan has reached its limit "
+                            f"({estimate['limit_reached_reason']}). Nothing was submitted.",
+                        }
+                    estimates.append(estimate)
+
+                # 2. One yes or no for the whole depth, typed by the user
+                line = self._depth_line(depth, backend_name, len(programs), shots, estimates)
+                if not await self._confirm.ask(f"\n{line} Run it? [y/N] "):
+                    return {
+                        "status": "declined",
+                        "message": "The user did not approve this run. Nothing was submitted.",
+                        "job_ids": [],
+                    }
+
+                # 3. Run each group. executor_run asks again, through the client's
+                # elicitation handler; see TerminalConfirm.
+                self._confirm.approve(
+                    expected=[
+                        self._expected_prompt(backend_name, depth, len(group), shots)
+                        for group in groups
+                    ]
+                )
+                instance_crn = self.instance_crn
+                try:
+                    for k, group in enumerate(groups):
+                        args = self._arguments(group, backend_name, shots)
+                        answer = _tool_answer(
+                            await client.call_tool("executor_run", args, raise_on_error=False)
+                        )
+                        if answer.get("status") == "confirmation_required":
+                            # The client could not show the prompt. Ask here, and re-send
+                            # the token only after a yes typed by the user.
+                            print(f"\n{answer.get('message', '')}")
+                            if not await self._confirm.ask(
+                                f"Run job {k + 1}/{len(groups)}? [y/N] "
+                            ):
+                                return {
+                                    "status": "declined",
+                                    "message": "The user did not approve the run of job "
+                                    f"{k + 1}/{len(groups)}. It was not submitted.",
+                                    "job_ids": job_ids,
+                                }
+                            args = {**args, "confirmation_token": answer["confirmation_token"]}
+                            answer = _tool_answer(
+                                await client.call_tool("executor_run", args, raise_on_error=False)
+                            )
+                        status = answer.get("status")
+                        if status == "submitted":
+                            job_ids.append(answer["job_id"])
+                            instance_crn = answer.get("instance_crn") or instance_crn
+                            print(
+                                f"[Run] depth={depth}: job {k + 1}/{len(groups)} submitted: "
+                                f"{answer['job_id']} ({len(group)} circuit{'s' if len(group) != 1 else ''})"
+                            )
+                        elif status == "declined":
+                            return {
+                                "status": "declined",
+                                "message": f"Job {k + 1}/{len(groups)} was declined at the "
+                                "confirmation prompt. It was not submitted.",
+                                "job_ids": job_ids,
+                            }
+                        else:
+                            return {
+                                "status": "error",
+                                "message": f"executor_run refused job {k + 1}/{len(groups)}: "
+                                f"{answer.get('error')}: {answer.get('message')}",
+                                "job_ids": job_ids,
+                            }
+                finally:
+                    self._confirm.disarm()
+        except Exception as e:
+            return {
+                "status": "error",
+                "message": f"Could not run the circuits: {e!s}",
+                "job_ids": job_ids,
+            }
+        known = [e["usage_ru"] for e in estimates if e.get("available")]
+        return {
+            "status": "submitted",
+            "job_ids": job_ids,
+            "circuits_per_job": [len(group) for group in groups],
+            "instance_crn": instance_crn,
+            "backend_name": backend_name,
+            "estimated_ru": sum(known) if len(known) == len(estimates) else None,
+        }
+
+    def _get_service(self) -> Any:
+        if self._service is None:
+            from qiskit_ibm_runtime import QiskitRuntimeService
+
+            self._service = QiskitRuntimeService(
+                channel="ibm_quantum_platform",
+                token=os.getenv("IBM_CLOUD_API_KEY"),
+                instance=self.instance_crn,
+            )
+        return self._service
+
+    def _counts(self, job_id: str, timeout: float | None) -> list[dict[str, int]]:
+        # result() waits for the job, and raises if it failed or was cancelled
+        return executor_counts(self._get_service().job(job_id).result(timeout=timeout))
+
+    async def counts(self, job_id: str, timeout: float | None = None) -> list[dict[str, int]]:
+        """Every bitstring's count, one dict per circuit of the job, in submission order."""
+        return await asyncio.to_thread(self._counts, job_id, timeout)
+
+
+def _bits_to_counts(bits: Any) -> dict[str, int]:
+    """Counts from a bool array of shape (..., shots, bits), summed over the leading axes.
+
+    Qiskit's bitstrings put classical bit 0 on the right, as in the ideal distribution.
+    """
+    import numpy as np
+
+    rows = np.asarray(bits, dtype=bool).reshape(-1, bits.shape[-1])
+    values = rows.astype(np.int64) @ (np.int64(1) << np.arange(rows.shape[1], dtype=np.int64))
+    unique, counts = np.unique(values, return_counts=True)
+    width = rows.shape[1]
+    return {format(int(v), f"0{width}b"): int(c) for v, c in zip(unique, counts, strict=True)}
+
+
+def executor_item_counts(item: Any) -> dict[str, int]:
+    """The counts of one Executor result item (one circuit).
+
+    An item maps names to arrays. The classical register is a bool array of shape
+    (..., shots, bits): (shots, bits) without twirling, (randomizations, shots, bits) with it.
+    With measurement twirling, the item also has measurement_flips.<register>, the bit flips
+    the twirl applied, and they are XORed back first, as job_get_results does.
+    """
+    import numpy as np
+
+    registers = [
+        name
+        for name, value in item.items()
+        if not name.startswith("measurement_flips.")
+        and getattr(value, "ndim", 0) >= 2
+        and str(value.dtype) == "bool"
+    ]
+    if len(registers) != 1:
+        raise ValueError(f"Expected one classical register in the result, found {registers}")
+    name = registers[0]
+    bits = item[name]
+    flips = item.get(f"measurement_flips.{name}")
+    if flips is not None:
+        bits = np.bitwise_xor(bits, flips)
+    return _bits_to_counts(bits)
+
+
+def executor_counts(result: Any) -> list[dict[str, int]]:
+    """Counts for every item (circuit) of an Executor job's result."""
+    return [executor_item_counts(item) for item in result]
+
+
+def decode_qpy(circuit_qpy: str) -> Any:
+    """The first circuit of a base64 QPY string, as the transpiler server returns it."""
+    import base64
+    import io
+
+    from qiskit import qpy
+
+    return qpy.load(io.BytesIO(base64.b64decode(circuit_qpy)))[0]
 
 
 # =============================================================================
@@ -632,7 +1200,7 @@ def calculate_heavy_output_probability(
 
     Args:
         counts: Dictionary of measurement outcomes and their counts
-                (e.g., {"00": 2048, "11": 2048} from get_job_results)
+                (e.g., {"00": 2048, "11": 2048} from job_get_results)
         heavy_outputs: List of bitstrings that are "heavy" (above-median probability
                       in ideal simulation). These must be computed from ideal
                       simulation of the specific QV circuit.
@@ -825,18 +1393,28 @@ async def create_qv_optimizer_agent(
     max_qv_depth: int = 5,
     num_circuits: int = 1,
     qv_data: dict[int, dict] | None = None,
-) -> tuple[Any, MultiServerMCPClient]:
+    *,
+    twirl_gates: bool = False,
+    twirl_measures: bool = False,
+    randomizations: int | None = None,
+    yes_per_depth: bool = True,
+) -> tuple[Any, dict[str, Client]]:
     """Create the Quantum Volume Optimizer deep agent with all subagents.
 
     Args:
         provider: LLM provider to use
-        model: Optional model name override
+        model: Model name, as the provider names it (defaults to LLM_MODEL)
         max_qv_depth: Maximum QV depth to evaluate
         num_circuits: Number of independent QV circuits per depth (1=quick test, 100+=full protocol)
         qv_data: Shared cache for QV circuit data, keyed by depth (populated lazily)
+        twirl_gates: Twirl the two-qubit gate layers of every run
+        twirl_measures: Twirl the measurements of every run (usually reduces false fails)
+        randomizations: Twirling randomizations per circuit (the server's default is 32)
+        yes_per_depth: Let the user's yes to a depth's total answer executor_run's
+            confirmation prompts for that depth. If False, the user answers every prompt.
 
     Returns:
-        Tuple of (agent, mcp_client) for cleanup
+        Tuple of (agent, mcp_clients): the FastMCP client of each server, by name
     """
     if qv_data is None:
         qv_data = {}
@@ -845,20 +1423,24 @@ async def create_qv_optimizer_agent(
     print("  A Deep Agent Multi-MCP-Server Example")
     print("=" * 70)
 
-    # Create MCP client with all servers
+    # executor_run asks for confirmation through MCP elicitation, and this handler answers
+    # it: from the user's yes to the depth, or by asking the user (see TerminalConfirm)
+    confirm = TerminalConfirm(yes_per_depth=yes_per_depth)
     mcp_config = get_mcp_servers_config()
-    mcp_client = MultiServerMCPClient(mcp_config)
+    mcp_clients = {
+        name: make_mcp_client(name, server, confirm) for name, server in mcp_config.items()
+    }
 
     print("\nInitializing MCP servers...")
 
-    # Load tools from each server using get_tools() which creates tools that
-    # manage their own sessions (new session per tool call)
+    # Adapt each server's tools with MCPAdapter. The tools call their server through the
+    # same client, whose server process stays up for the whole run (see make_mcp_client).
     server_tools = {}
 
-    for server_name in mcp_config.keys():
+    for server_name, client in mcp_clients.items():
         try:
             print(f"  Connecting to {server_name}...", end=" ", flush=True)
-            tools = await mcp_client.get_tools(server_name=server_name)
+            tools = await MCPAdapter(client).list_tools()
             server_tools[server_name] = tools
             print(f"OK ({len(tools)} tools)")
         except Exception as e:
@@ -867,22 +1449,30 @@ async def create_qv_optimizer_agent(
     print(f"\nTotal tools loaded: {sum(len(t) for t in server_tools.values())}")
 
     # Get the LLM
+    model = model or os.getenv("LLM_MODEL")
+    if not model:
+        raise ValueError("No model given: pass --model or set LLM_MODEL")
     llm = get_llm(provider, model)
-    print(f"Using LLM: {provider} ({model or 'default'})")
+    print(f"Using LLM: {provider} ({model})")
+
+    # The agents get only the runtime server's read tools. The executor tools are called by
+    # this script, so the circuits never pass through the model.
+    all_runtime_tools = server_tools.get(RUNTIME_SERVER, [])
+    runtime_tools = [t for t in all_runtime_tools if t.name not in AGENT_EXCLUDED_RUNTIME_TOOLS]
 
     # Define subagents
     backend_analyst = {
         "name": "backend-analyst",
         "description": "Expert in IBM Quantum backends. Use this agent to list backends, get properties, find least busy systems, and analyze hardware capabilities.",
         "system_prompt": BACKEND_ANALYST_PROMPT,
-        "tools": server_tools.get("qiskit-ibm-runtime", []),
+        "tools": runtime_tools,
     }
 
     qubit_chain_optimizer = {
         "name": "qubit-chain-optimizer",
         "description": "Expert in qubit topology analysis. Use this agent to find optimal qubit subsets for QV experiments using algorithmic chain/subgraph finding tools.",
         "system_prompt": QUBIT_CHAIN_OPTIMIZER_PROMPT,
-        "tools": server_tools.get("qiskit-ibm-runtime", []),  # Has the QV qubit finding tools
+        "tools": runtime_tools,  # Has the QV qubit finding tools
     }
 
     # Create local tools
@@ -890,18 +1480,18 @@ async def create_qv_optimizer_agent(
 
     # Find MCP tools for programmatic use (avoids passing large circuits through LLM)
     transpiler_tools = server_tools.get("qiskit-ibm-transpiler", [])
-    runtime_tools = server_tools.get("qiskit-ibm-runtime", [])
     hybrid_transpile_mcp = next(
         (t for t in transpiler_tools if t.name == "hybrid_ai_transpile_tool"), None
     )
-    run_sampler_mcp = next(
-        (t for t in runtime_tools if t.name == "run_sampler_tool"), None
-    )
-    get_job_results_mcp = next(
-        (t for t in runtime_tools if t.name == "get_job_results_tool"), None
-    )
-    get_job_status_mcp = next(
-        (t for t in runtime_tools if t.name == "get_job_status_tool"), None
+
+    # Runs circuits through executor_estimate and executor_run, and reads their counts
+    executor = QVExecutor(
+        mcp_clients[RUNTIME_SERVER],
+        confirm,
+        instance_crn=os.getenv("IBM_QUANTUM_SERVICE_CRN") or None,
+        twirl_gates=twirl_gates,
+        twirl_measures=twirl_measures,
+        randomizations=randomizations,
     )
 
     def _parse_mcp_result(result: Any) -> dict:
@@ -909,7 +1499,8 @@ async def create_qv_optimizer_agent(
         # MCP ainvoke returns: list of content blocks, a JSON string, or a dict
         if isinstance(result, list):
             # Raw MCP content blocks: [{'type': 'text', 'text': '{"status":...}'}]
-            text = result[0]["text"] if result else "{}"
+            block = result[0] if result else {}
+            text = block.get("text", "{}") if isinstance(block, dict) else str(block)
             return json.loads(text)
         if isinstance(result, str):
             return json.loads(result)
@@ -936,11 +1527,11 @@ async def create_qv_optimizer_agent(
         """Transpile a QV circuit using the AI transpiler.
 
         Generates the QV circuit on demand and transpiles it via the MCP transpiler.
-        The transpiled QPY is stored internally — call submit_qv_job next.
+        The transpiled circuit is stored internally — call run_qv_job next.
 
         Args:
             depth: The QV depth (e.g., 5 for QV-32, 11 for QV-2048)
-            backend_name: IBM backend name (e.g., 'ibm_boston')
+            backend_name: IBM backend name (e.g., 'ibm_kingston')
             optimization_level: Optimization level 1-3 (default: 3)
             initial_layout: Physical qubits to map virtual qubits to
         """
@@ -954,17 +1545,19 @@ async def create_qv_optimizer_agent(
         circuit_qasm = qv_data[depth]["circuit_qasm"]
 
         # Call the MCP transpiler tool programmatically (avoids QASM through LLM)
-        result = await hybrid_transpile_mcp.ainvoke({
-            "circuit": circuit_qasm,
-            "backend_name": backend_name,
-            "optimization_level": optimization_level,
-            "initial_layout": initial_layout,
-        })
+        result = await hybrid_transpile_mcp.ainvoke(
+            {
+                "circuit": circuit_qasm,
+                "backend_name": backend_name,
+                "optimization_level": optimization_level,
+                "initial_layout": initial_layout,
+            }
+        )
 
         result = _parse_mcp_result(result)
 
         if result.get("status") == "success":
-            # Store QPY for submit_qv_job (avoids QPY through LLM)
+            # Store QPY for run_qv_job (avoids QPY through LLM)
             qv_data[depth]["circuit_qpy"] = result["circuit_qpy"]
             return {
                 "status": "success",
@@ -973,24 +1566,30 @@ async def create_qv_optimizer_agent(
                 "original_circuit": result.get("original_circuit"),
                 "optimized_circuit": result.get("optimized_circuit"),
                 "improvements": result.get("improvements"),
-                "message": "Transpiled successfully. Call submit_qv_job next.",
+                "message": "Transpiled successfully. Call run_qv_job next.",
             }
         return result
 
     @langchain_tool
-    async def submit_qv_job(
+    async def run_qv_job(
         depth: int,
         backend_name: str,
         shots: int = 4096,
     ) -> dict:
-        """Submit a transpiled QV circuit to hardware via the sampler.
+        """Run the transpiled QV circuit on hardware, after the user confirms.
 
-        Uses the QPY stored by transpile_qv_circuit — must be called after it.
+        Uses the circuit stored by transpile_qv_circuit — must be called after it. Estimates
+        the usage with a free dry run (executor_estimate), asks the user in the terminal,
+        and only after a yes runs it with executor_run on the runtime MCP server.
 
         Args:
             depth: The QV depth (must have been transpiled first)
             backend_name: IBM backend name
             shots: Number of measurement shots (default: 4096)
+
+        Returns:
+            status "submitted" with job_id and instance_crn, "declined" if the user said no
+            (do not retry), or "error"
         """
         if depth not in qv_data or "circuit_qpy" not in qv_data.get(depth, {}):
             return {
@@ -998,19 +1597,19 @@ async def create_qv_optimizer_agent(
                 "message": f"No transpiled circuit for depth {depth}. Call transpile_qv_circuit first.",
             }
 
-        if run_sampler_mcp is None:
-            return {"status": "error", "message": "run_sampler_tool not available"}
-
-        circuit_qpy = qv_data[depth]["circuit_qpy"]
-
-        # Call the MCP sampler tool programmatically (avoids QPY through LLM)
-        result = await run_sampler_mcp.ainvoke({
-            "circuit": circuit_qpy,
+        circuit = decode_qpy(qv_data[depth]["circuit_qpy"])
+        result = await executor.run_circuits(depth, backend_name, [circuit], shots)
+        if result["status"] != "submitted":
+            return result
+        return {
+            "status": "submitted",
+            "job_id": result["job_ids"][0],
+            "instance_crn": result["instance_crn"],
             "backend_name": backend_name,
             "shots": shots,
-        })
-
-        return _parse_mcp_result(result)
+            "estimated_ru": result["estimated_ru"],
+            "message": "Submitted. Wait for it with job_wait_for, then call calculate_hop.",
+        }
 
     @langchain_tool
     async def calculate_hop(job_id: str, depth: int) -> dict:
@@ -1019,7 +1618,7 @@ async def create_qv_optimizer_agent(
         Fetches job results automatically — just pass the job_id and depth.
 
         Args:
-            job_id: The job ID from submit_qv_job (e.g., "d668ng8qbmes739dsh90")
+            job_id: The job ID from run_qv_job
             depth: The QV depth — used to look up heavy outputs automatically
 
         Returns:
@@ -1029,16 +1628,13 @@ async def create_qv_optimizer_agent(
         if error:
             return error
 
-        if get_job_results_mcp is None:
-            return {"status": "error", "message": "get_job_results_tool not available"}
+        # Read every count with qiskit-ibm-runtime (avoids large counts dict through LLM;
+        # job_get_results keeps only the 100 most frequent bitstrings)
+        try:
+            counts = (await executor.counts(job_id))[0]
+        except Exception as e:
+            return {"status": "error", "message": f"Failed to read the job's counts: {e!s}"}
 
-        # Fetch counts via MCP (avoids large counts dict through LLM)
-        result = await get_job_results_mcp.ainvoke({"job_id": job_id})
-        result = _parse_mcp_result(result)
-        if result.get("status") != "success":
-            return result
-
-        counts = result["counts"]
         heavy_outputs = qv_data[depth]["heavy_outputs"]
         return calculate_heavy_output_probability(counts, heavy_outputs)
 
@@ -1053,26 +1649,29 @@ async def create_qv_optimizer_agent(
         """Run a full QV trial: N independent circuits at one depth with statistical analysis.
 
         This is the batch tool for the full QV protocol. It generates N random QV circuits
-        (each with a different seed), transpiles, submits, polls, computes HOPs, and runs
-        the statistical confidence interval test.
+        (each with a different seed), transpiles them, estimates the usage of the whole
+        depth with free dry runs, asks the user to confirm once, runs them (up to 20
+        circuits per job), waits, computes HOPs, and runs the statistical confidence
+        interval test.
 
         Args:
             depth: The QV depth to test (e.g., 5 for QV-32)
-            backend_name: IBM backend name (e.g., 'ibm_boston')
+            backend_name: IBM backend name (e.g., 'ibm_kingston')
             initial_layout: Physical qubits to map virtual qubits to
             num_circuits: Number of independent random circuits (default: 100)
             shots: Number of measurement shots per circuit (default: 4096)
 
         Returns:
-            Dictionary with qv_achieved, mean_hop, confidence interval, and per-circuit details
+            Dictionary with qv_achieved, mean_hop, and confidence interval; or status
+            "declined" if the user said no (do not retry), or "error"
         """
-        if hybrid_transpile_mcp is None or run_sampler_mcp is None:
-            return {"status": "error", "message": "Required MCP tools not available"}
-        if get_job_results_mcp is None or get_job_status_mcp is None:
+        if hybrid_transpile_mcp is None:
             return {"status": "error", "message": "Required MCP tools not available"}
 
-        print(f"\n[QV Trial] Starting full QV trial: depth={depth}, {num_circuits} circuits, "
-              f"backend={backend_name}, qubits={initial_layout}")
+        print(
+            f"\n[QV Trial] Starting full QV trial: depth={depth}, {num_circuits} circuits, "
+            f"backend={backend_name}, qubits={initial_layout}"
+        )
 
         # Phase 1: Generate N circuits with different seeds
         circuits = []  # List of {circuit_qasm, heavy_outputs, seed}
@@ -1080,123 +1679,97 @@ async def create_qv_optimizer_agent(
             seed = depth * 1000 + i
             result = generate_qv_circuit_with_ideal_distribution(depth, seed=seed)
             if result["status"] != "success":
-                return {"status": "error", "message": f"Failed to generate circuit {i}: {result['message']}"}
-            circuits.append({
-                "circuit_qasm": result["circuit_qasm"],
-                "heavy_outputs": result["heavy_outputs"],
-                "seed": seed,
-            })
+                return {
+                    "status": "error",
+                    "message": f"Failed to generate circuit {i}: {result['message']}",
+                }
+            circuits.append(
+                {
+                    "circuit_qasm": result["circuit_qasm"],
+                    "heavy_outputs": result["heavy_outputs"],
+                    "seed": seed,
+                }
+            )
         print(f"[QV Trial] Generated {num_circuits} circuits")
 
         # Phase 2: Transpile each circuit via MCP (sequential — stdio transport)
         for i, circ in enumerate(circuits):
-            result = await hybrid_transpile_mcp.ainvoke({
-                "circuit": circ["circuit_qasm"],
-                "backend_name": backend_name,
-                "optimization_level": 3,
-                "initial_layout": initial_layout,
-            })
+            result = await hybrid_transpile_mcp.ainvoke(
+                {
+                    "circuit": circ["circuit_qasm"],
+                    "backend_name": backend_name,
+                    "optimization_level": 3,
+                    "initial_layout": initial_layout,
+                }
+            )
             result = _parse_mcp_result(result)
             if result.get("status") != "success":
-                return {"status": "error", "message": f"Failed to transpile circuit {i}: {result.get('message', 'unknown error')}"}
+                return {
+                    "status": "error",
+                    "message": f"Failed to transpile circuit {i}: {result.get('message', 'unknown error')}",
+                }
             circ["circuit_qpy"] = result["circuit_qpy"]
             if (i + 1) % 10 == 0 or i == num_circuits - 1:
                 print(f"[QV Trial] Transpiled {i + 1}/{num_circuits} circuits")
 
-        # Phase 3: Submit each circuit via MCP (sequential)
-        job_ids = []
-        for i, circ in enumerate(circuits):
-            result = await run_sampler_mcp.ainvoke({
-                "circuit": circ["circuit_qpy"],
-                "backend_name": backend_name,
-                "shots": shots,
-            })
-            result = _parse_mcp_result(result)
-            if result.get("status") != "success":
-                return {"status": "error", "message": f"Failed to submit circuit {i}: {result.get('message', 'unknown error')}"}
-            job_ids.append(result["job_id"])
-            if (i + 1) % 10 == 0 or i == num_circuits - 1:
-                print(f"[QV Trial] Submitted {i + 1}/{num_circuits} jobs")
+        # Phase 3: Estimate, confirm once for the depth, and run (up to 20 circuits per job)
+        run = await executor.run_circuits(
+            depth, backend_name, [decode_qpy(c["circuit_qpy"]) for c in circuits], shots
+        )
+        if run["status"] != "submitted":
+            return {**run, "depth": depth}
+        job_ids = run["job_ids"]
 
-        # Phase 4: Poll all jobs until completion (timeout after 2 hours)
-        max_poll_seconds = 7200
-        elapsed = 0
-        poll_interval = 10
-        pending = set(range(num_circuits))
-        failed_jobs = {}  # index -> error message
-        while pending:
-            await asyncio.sleep(poll_interval)
-            elapsed += poll_interval
-            if elapsed >= max_poll_seconds:
-                return {
-                    "status": "error",
-                    "message": f"Polling timeout after {max_poll_seconds}s. "
-                    f"{len(pending)} jobs still pending: {[job_ids[i] for i in sorted(pending)]}",
-                }
-            still_pending = set()
-            for idx in pending:
-                result = await get_job_status_mcp.ainvoke({"job_id": job_ids[idx]})
-                result = _parse_mcp_result(result)
-                job_status = result.get("job_status", "UNKNOWN")
-                if job_status == "DONE":
-                    continue  # Done — will collect results in phase 5
-                elif job_status in ("ERROR", "CANCELLED"):
-                    failed_jobs[idx] = result.get("error_message", job_status)
-                else:
-                    still_pending.add(idx)
-            pending = still_pending
-            done_count = num_circuits - len(pending) - len(failed_jobs)
-            print(f"[QV Trial] depth={depth}: {done_count}/{num_circuits} jobs done, "
-                  f"{len(pending)} pending, {len(failed_jobs)} failed")
+        # Phase 4: Wait for each job and read every count (timeout after 2 hours in all)
+        deadline = asyncio.get_running_loop().time() + 7200
+        circuit_counts: list[dict[str, int] | None] = []
+        failed_jobs = {}  # job_id -> error message
+        for job_id, size in zip(job_ids, run["circuits_per_job"], strict=True):
+            remaining = deadline - asyncio.get_running_loop().time()
+            try:
+                counts = await executor.counts(job_id, timeout=max(remaining, 1))
+            except Exception as e:
+                failed_jobs[job_id] = str(e)
+                circuit_counts.extend([None] * size)
+                print(f"[QV Trial] depth={depth}: job {job_id} failed: {e!s}")
+                continue
+            circuit_counts.extend(counts)
+            done = sum(c is not None for c in circuit_counts)
+            print(f"[QV Trial] depth={depth}: {done}/{num_circuits} circuits read")
 
-        # Phase 5: Get results and compute HOPs
+        # Phase 5: Compute HOPs
         hop_values = []
-        circuit_results = []
-        for i in range(num_circuits):
-            if i in failed_jobs:
-                circuit_results.append({
-                    "circuit_index": i, "seed": circuits[i]["seed"],
-                    "job_id": job_ids[i], "status": "failed",
-                    "error": failed_jobs[i],
-                })
+        for circ, counts in zip(circuits, circuit_counts, strict=True):
+            if counts is None:
                 continue
-
-            result = await get_job_results_mcp.ainvoke({"job_id": job_ids[i]})
-            result = _parse_mcp_result(result)
-            if result.get("status") != "success":
-                circuit_results.append({
-                    "circuit_index": i, "seed": circuits[i]["seed"],
-                    "job_id": job_ids[i], "status": "error",
-                    "error": result.get("message", "Failed to get results"),
-                })
-                continue
-
-            counts = result["counts"]
-            hop_result = calculate_heavy_output_probability(counts, circuits[i]["heavy_outputs"])
-            hop = hop_result.get("heavy_output_probability", 0.0)
-            hop_values.append(hop)
-            circuit_results.append({
-                "circuit_index": i, "seed": circuits[i]["seed"],
-                "job_id": job_ids[i], "status": "success",
-                "hop": hop, "above_threshold": hop_result.get("above_threshold", False),
-            })
+            hop_result = calculate_heavy_output_probability(counts, circ["heavy_outputs"])
+            hop_values.append(hop_result.get("heavy_output_probability", 0.0))
 
         if not hop_values:
-            return {"status": "error", "message": "All circuits failed — no HOP values collected"}
+            return {
+                "status": "error",
+                "message": "All circuits failed — no HOP values collected",
+                "job_ids": job_ids,
+                "failed_jobs": failed_jobs,
+            }
 
         # Phase 6: Statistical analysis
         analysis = analyze_qv_experiment_results(hop_values)
 
-        print(f"[QV Trial] depth={depth}: mean_hop={analysis.get('mean_hop', 0):.4f}, "
-              f"ci_lower={analysis.get('confidence_interval', (0, 0))[0]:.4f}, "
-              f"qv_achieved={analysis.get('qv_achieved', False)}")
+        print(
+            f"[QV Trial] depth={depth}: mean_hop={analysis.get('mean_hop', 0):.4f}, "
+            f"ci_lower={analysis.get('confidence_interval', (0, 0))[0]:.4f}, "
+            f"qv_achieved={analysis.get('qv_achieved', False)}"
+        )
 
         return {
             "status": "success",
             "depth": depth,
             "num_circuits": num_circuits,
             "num_successful": len(hop_values),
-            "num_failed": len(failed_jobs),
+            "num_failed": num_circuits - len(hop_values),
+            "job_ids": job_ids,
+            "failed_jobs": failed_jobs,
             "qv_achieved": analysis.get("qv_achieved", False),
             "mean_hop": analysis.get("mean_hop", 0.0),
             "std_hop": analysis.get("std_hop", 0.0),
@@ -1208,25 +1781,18 @@ async def create_qv_optimizer_agent(
         }
 
     # qv-experiment-runner: local tools + MCP tools for job monitoring
-    runner_mcp_tools = [
-        t for t in runtime_tools
-        if t.name == "get_job_status_tool"
-    ]
+    runner_mcp_tools = [t for t in runtime_tools if t.name in ("job_wait_for", "job_get")]
     qv_experiment_runner = {
         "name": "qv-experiment-runner",
-        "description": "Expert in running QV experiments on hardware. Use this agent to transpile circuits, submit jobs, and retrieve results.",
+        "description": "Expert in running QV experiments on hardware. Use this agent to transpile circuits, run them after the user confirms, and wait for the jobs.",
         "system_prompt": QV_EXPERIMENT_RUNNER_PROMPT,
-        "tools": runner_mcp_tools + [transpile_qv_circuit, submit_qv_job],
+        "tools": [*runner_mcp_tools, transpile_qv_circuit, run_qv_job],
     }
 
-    # Coordinator: runtime tools (minus execution/results) + calculate_hop
-    # get_job_results_tool excluded because calculate_hop fetches results internally
-    excluded_tools = {"run_sampler_tool", "run_estimator_tool", "get_job_results_tool"}
-    coordinator_tools = [
-        tool
-        for tool in server_tools.get("qiskit-ibm-runtime", [])
-        if tool.name not in excluded_tools
-    ]
+    # Coordinator: runtime read tools (minus results) + calculate_hop
+    # job_get_results excluded because calculate_hop reads the full counts itself
+    excluded_tools = {"job_get_results"}
+    coordinator_tools = [tool for tool in runtime_tools if tool.name not in excluded_tools]
     coordinator_tools.append(calculate_hop)
 
     # Multi-circuit mode: add batch tool and extended prompt
@@ -1236,9 +1802,21 @@ async def create_qv_optimizer_agent(
         system_prompt = COORDINATOR_SYSTEM_PROMPT + COORDINATOR_MULTI_CIRCUIT_APPENDIX
 
     print("\nCreating Quantum Volume Optimizer agent...")
-    print(f"  Mode: {'multi-circuit (' + str(num_circuits) + ' circuits/depth)' if num_circuits > 1 else 'single-circuit'}")
+    print(
+        f"  Mode: {'multi-circuit (' + str(num_circuits) + ' circuits/depth)' if num_circuits > 1 else 'single-circuit'}"
+    )
     print(f"  Coordinator tools: {len(coordinator_tools)} (excluded: {excluded_tools})")
-    print(f"  qv-experiment-runner tools: {len(runner_mcp_tools)} MCP + transpile_qv_circuit + submit_qv_job")
+    print(
+        f"  qv-experiment-runner tools: {len(runner_mcp_tools)} MCP + transpile_qv_circuit + run_qv_job"
+    )
+    print(f"  {executor.twirling_text()}")
+    if "executor_run" in {t.name for t in all_runtime_tools}:
+        print(
+            "  Runs are estimated first, and every run asks for your confirmation "
+            f"({'once per depth' if yes_per_depth else 'for every job'})."
+        )
+    else:
+        print("  The runtime server is read-only: experiments cannot run (READ_ONLY_MODE=true).")
 
     agent = create_deep_agent(
         model=llm,
@@ -1249,7 +1827,7 @@ async def create_qv_optimizer_agent(
 
     print("Agent ready!\n")
 
-    return agent, mcp_client
+    return agent, mcp_clients
 
 
 async def run_qv_optimization(
@@ -1260,17 +1838,26 @@ async def run_qv_optimization(
     backend: str | None = None,
     verbose: bool = True,
     run_experiment: bool = True,
+    *,
+    twirl_gates: bool = False,
+    twirl_measures: bool = False,
+    randomizations: int | None = None,
+    yes_per_depth: bool = True,
 ) -> str:
     """Run iterative Quantum Volume finding workflow.
 
     Args:
         provider: LLM provider to use
-        model: Optional model name override
+        model: Model name, as the provider names it (defaults to LLM_MODEL)
         max_qv_depth: Maximum QV depth to try (2-20)
         num_circuits: Number of independent QV circuits per depth (1=quick test, 100+=full protocol)
         backend: Specific backend to test (required for experiments)
         verbose: Show detailed activity logging (tool calls, LLM activity)
         run_experiment: Actually run QV circuits on hardware (default: True)
+        twirl_gates: Twirl the two-qubit gate layers of every run
+        twirl_measures: Twirl the measurements of every run
+        randomizations: Twirling randomizations per circuit (the server's default is 32)
+        yes_per_depth: Let the user's yes to a depth answer executor_run's prompts for it
 
     Returns:
         The final QV experiment report with actual results
@@ -1278,8 +1865,16 @@ async def run_qv_optimization(
     # QV circuits are generated lazily by transpile_qv_circuit when the agent requests them
     qv_data: dict[int, dict] = {}
 
-    agent, mcp_client = await create_qv_optimizer_agent(
-        provider, model, max_qv_depth, num_circuits, qv_data
+    agent, _mcp_clients = await create_qv_optimizer_agent(
+        provider,
+        model,
+        max_qv_depth,
+        num_circuits,
+        qv_data,
+        twirl_gates=twirl_gates,
+        twirl_measures=twirl_measures,
+        randomizations=randomizations,
+        yes_per_depth=yes_per_depth,
     )
 
     # Build the request based on mode
@@ -1287,7 +1882,7 @@ async def run_qv_optimization(
         if not backend:
             backend_section = """
 ## Step 1: Select Backend
-Use backend-analyst to find the least busy backend with good calibration.
+Use backend-analyst to find the least busy backend (lowest queue_length in backend_list) with good calibration.
 Pick ONE backend to run experiments on."""
         else:
             backend_section = f"""
@@ -1306,8 +1901,8 @@ with {num_circuits} independent random circuits per depth and statistical CI tes
 {backend_section}
 
 ## Step 2: Find Optimal Qubits
-Use qubit-chain-optimizer with find_optimal_qv_qubits_tool(num_qubits=N) for the depth you're testing.
-Get 10 candidate qubit subsets. The tool searches ALL qubits on the backend.
+Use qubit-chain-optimizer with backend_find_layout(id=<backend>, num_qubits=N, shape="compact", top=10)
+for the depth you're testing. Get 10 candidate qubit subsets. The tool searches ALL qubits on the backend.
 
 ## Step 3: Run Iterative QV Experiments (TOP-DOWN)
 
@@ -1319,14 +1914,16 @@ Start from depth {max_qv_depth} and work DOWN:
 1. Find optimal qubits: task(subagent_type="qubit-chain-optimizer", description="Find N optimal qubits for QV-N on <backend>")
 2. Run full QV trial:
    run_qv_depth_trial(depth=N, backend_name=<backend>, initial_layout=[q1, q2, ...], num_circuits={num_circuits}, shots=4096)
-   This tool runs all {num_circuits} circuits programmatically and returns the statistical result.
+   This tool estimates the usage of all {num_circuits} circuits, asks the user to confirm,
+   runs them, and returns the statistical result.
 3. Check qv_achieved in the result:
    - If qv_achieved is true → SUCCESS! QV 2^N is statistically achieved
    - If qv_achieved is false → try depth N-1
 
 ### IMPORTANT:
 - Use run_qv_depth_trial (NOT qv-experiment-runner) for each depth
-- The tool handles transpile, submit, poll, HOP, and CI test internally
+- The tool handles transpile, estimate, confirmation, run, wait, HOP, and CI test internally
+- If its status is "declined", the user said no: STOP and report. Do not retry.
 - You MUST try lower depths if higher ones fail
 - STOP when you find a passing depth or reach depth 2
 
@@ -1362,8 +1959,8 @@ Your task: Find the highest QV this backend can achieve by running experiments.
 {backend_section}
 
 ## Step 2: Find Optimal Qubits
-Use qubit-chain-optimizer with find_optimal_qv_qubits_tool(num_qubits=N) for the depth you're testing.
-Get 10 candidate qubit subsets. The tool searches ALL qubits on the backend.
+Use qubit-chain-optimizer with backend_find_layout(id=<backend>, num_qubits=N, shape="compact", top=10)
+for the depth you're testing. Get 10 candidate qubit subsets. The tool searches ALL qubits on the backend.
 
 ## Step 3: Run Iterative QV Experiments (TOP-DOWN)
 
@@ -1374,7 +1971,8 @@ Start from depth {max_qv_depth} and work DOWN:
 ### For each depth:
 1. Find optimal qubits: task(subagent_type="qubit-chain-optimizer", description="Find N optimal qubits for QV-N on <backend>")
 2. Run experiment: task(subagent_type="qv-experiment-runner", description="Run QV experiment: depth=N, backend_name=<backend>, initial_layout=[q1, q2, ...]")
-   The runner handles: transpile → submit → poll. Returns job_id.
+   The runner handles: transpile → estimate → user confirms → run → wait. Returns job_id.
+   If the runner reports that the user declined the run, STOP and report. Do not retry.
 3. Calculate HOP: calculate_hop(job_id=<job_id from runner>, depth=N)
 4. If above_threshold is true → SUCCESS! QV 2^N achieved
 5. If above_threshold is false → try depth N-1
@@ -1418,9 +2016,9 @@ Analyze this backend for QV potential without running hardware experiments.
 
 1. **Backend Analysis**: Get backend properties and calibration data
 
-2. **Find Optimal Qubits**: Use find_optimal_qv_qubits_tool to find:
-   - Best qubit subsets for depths 2 through {max_qv_depth}
-   - Request num_results=10 to get multiple candidates
+2. **Find Optimal Qubits**: Use backend_find_layout with shape="compact" to find:
+   - Best qubit subsets for depths 2 through {max_qv_depth} (num_qubits=depth)
+   - Request top=10 to get multiple candidates
    - The tool searches ALL qubits on the backend
 
 3. **Report**: List the top 10 qubit configurations for each depth with scores
@@ -1437,7 +2035,9 @@ Note: This is analysis only. Run without the --no-experiment flag to execute act
         print(f"Protocol: Full QV ({num_circuits} circuits/depth, 97.5% CI test)")
     else:
         print("Protocol: Single-circuit quick test")
-    print(f"Mode: {'EXPERIMENT (will run on hardware)' if run_experiment else 'ANALYSIS ONLY'}")
+    print(
+        f"Mode: {'EXPERIMENT (runs on hardware after you confirm each depth)' if run_experiment else 'ANALYSIS ONLY'}"
+    )
     print("\nThis may take several minutes...")
     print("-" * 70)
 
@@ -1469,11 +2069,24 @@ async def interactive_mode(
     model: str | None,
     backend: str | None = None,
     verbose: bool = True,
+    *,
+    twirl_gates: bool = False,
+    twirl_measures: bool = False,
+    randomizations: int | None = None,
+    yes_per_depth: bool = True,
 ) -> None:
     """Run interactive mode where users can ask follow-up questions."""
     from langchain_core.messages import HumanMessage
 
-    agent, mcp_client = await create_qv_optimizer_agent(provider, model, max_qv_depth=20)
+    agent, _mcp_clients = await create_qv_optimizer_agent(
+        provider,
+        model,
+        max_qv_depth=20,
+        twirl_gates=twirl_gates,
+        twirl_measures=twirl_measures,
+        randomizations=randomizations,
+        yes_per_depth=yes_per_depth,
+    )
 
     # Create callback handler for observability
     callback_handler = AgentActivityHandler(verbose=verbose)
@@ -1514,13 +2127,13 @@ async def interactive_mode(
                 if backend:
                     query = f"""Run the full Quantum Volume optimization for {backend}:
                     1. Get {backend} properties and calibration
-                    2. Find optimal qubit subsets using find_optimal_qv_qubits_tool
+                    2. Find optimal qubit subsets using backend_find_layout (shape="compact")
                     3. Compare transpilation strategies
                     4. Generate recommendation report"""
                 else:
                     query = """Run the full Quantum Volume optimization workflow:
                     1. List available backends and pick the best ones
-                    2. Find optimal qubit subsets using find_optimal_qv_qubits_tool
+                    2. Find optimal qubit subsets using backend_find_layout (shape="compact")
                     3. Compare transpilation strategies
                     4. Generate recommendation report"""
 
@@ -1556,20 +2169,28 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  # Find highest QV for ibm_brisbane (single-circuit quick test)
-  python quantum_volume_optimizer.py --backend ibm_brisbane --depth 5
+  # Find highest QV for ibm_kingston (single-circuit quick test)
+  python quantum_volume_optimizer.py --model your-model-name --backend ibm_kingston --depth 5
 
   # Full QV protocol with 100 circuits per depth (statistically rigorous)
-  python quantum_volume_optimizer.py --backend ibm_brisbane --depth 5 --num-circuits 100
+  python quantum_volume_optimizer.py --model your-model-name --backend ibm_kingston --depth 5 --num-circuits 100
+
+  # The same, with measurement twirling (usually reduces false fails)
+  python quantum_volume_optimizer.py --model your-model-name --backend ibm_kingston --depth 5 --num-circuits 100 --twirl-measures
+
+  # Answer every executor_run confirmation prompt yourself
+  python quantum_volume_optimizer.py --model your-model-name --backend ibm_kingston --depth 5 --no-yes-per-depth
 
   # Try higher QV depth
-  python quantum_volume_optimizer.py --backend ibm_brisbane --depth 8
+  python quantum_volume_optimizer.py --model your-model-name --backend ibm_kingston --depth 8
 
   # Analysis only (no hardware execution)
-  python quantum_volume_optimizer.py --backend ibm_brisbane --depth 5 --no-experiment
+  python quantum_volume_optimizer.py --model your-model-name --backend ibm_kingston --depth 5 --no-experiment
 
   # Interactive mode for follow-up experiments
-  python quantum_volume_optimizer.py --interactive --backend ibm_brisbane
+  python quantum_volume_optimizer.py --model your-model-name --interactive --backend ibm_kingston
+
+Every run is estimated first and asks for your confirmation in this terminal.
         """,
     )
     parser.add_argument(
@@ -1581,8 +2202,8 @@ Examples:
     parser.add_argument(
         "--model",
         type=str,
-        default=None,
-        help="Model name to use (provider-specific)",
+        default=os.getenv("LLM_MODEL"),
+        help="Model name, as the provider names it (default: LLM_MODEL). There is no default model.",
     )
     parser.add_argument(
         "--depth",
@@ -1596,7 +2217,7 @@ Examples:
         "--backend",
         type=str,
         default=None,
-        help="Specific backend to optimize for (e.g., 'ibm_brisbane', 'fake_sherbrooke')",
+        help="Specific backend to optimize for (e.g., 'ibm_kingston', 'ibm_fez')",
     )
     parser.add_argument(
         "--interactive",
@@ -1620,13 +2241,53 @@ Examples:
         metavar="N",
         help="Number of independent QV circuits per depth (1=quick test, 100+=full protocol)",
     )
+    parser.add_argument(
+        "--yes-per-depth",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="After you approve a depth's estimated total, answer executor_run's own "
+        "confirmation prompts for that depth automatically, if they match it (default: on). "
+        "With --no-yes-per-depth, you answer every prompt.",
+    )
+    parser.add_argument(
+        "--twirl-gates",
+        action="store_true",
+        help="Twirl the two-qubit gate layers (default: off)",
+    )
+    parser.add_argument(
+        "--twirl-measures",
+        action="store_true",
+        help="Twirl the measurements; usually reduces false fails (default: off)",
+    )
+    parser.add_argument(
+        "--randomizations",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Twirling randomizations per circuit, with --twirl-gates or --twirl-measures "
+        "(default: the server's, 32). The shots are spread over them.",
+    )
 
     args = parser.parse_args()
 
     # Verify required environment variables
-    if not os.getenv("QISKIT_IBM_TOKEN"):
-        print("Error: QISKIT_IBM_TOKEN environment variable not set")
-        print("Get your token from https://quantum.ibm.com/")
+    if not args.model:
+        print("Error: no model given. Pass --model or set LLM_MODEL.")
+        return
+
+    if not os.getenv("IBM_CLOUD_API_KEY"):
+        print("Error: IBM_CLOUD_API_KEY environment variable not set")
+        print("Create an API key at https://quantum.cloud.ibm.com/")
+        return
+
+    if args.randomizations is not None and not (args.twirl_gates or args.twirl_measures):
+        print("Error: --randomizations needs --twirl-gates or --twirl-measures")
+        return
+
+    # Jobs are submitted to, and read from, this instance
+    if (args.interactive or not args.no_experiment) and not os.getenv("IBM_QUANTUM_SERVICE_CRN"):
+        print("Error: IBM_QUANTUM_SERVICE_CRN environment variable not set")
+        print("Find your instance CRN at https://quantum.cloud.ibm.com/instances")
         return
 
     provider_env_vars = {
@@ -1642,13 +2303,25 @@ Examples:
 
     # Run the appropriate mode
     verbose = not args.quiet
+    execution = {
+        "twirl_gates": args.twirl_gates,
+        "twirl_measures": args.twirl_measures,
+        "randomizations": args.randomizations,
+        "yes_per_depth": args.yes_per_depth,
+    }
     if args.interactive:
-        asyncio.run(interactive_mode(args.provider, args.model, args.backend, verbose))
+        asyncio.run(interactive_mode(args.provider, args.model, args.backend, verbose, **execution))
     else:
         result = asyncio.run(
             run_qv_optimization(
-                args.provider, args.model, args.depth, args.num_circuits,
-                args.backend, verbose, not args.no_experiment,
+                args.provider,
+                args.model,
+                args.depth,
+                args.num_circuits,
+                args.backend,
+                verbose,
+                not args.no_experiment,
+                **execution,
             )
         )
         print(result)

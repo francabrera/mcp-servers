@@ -79,7 +79,7 @@ pip install qiskit-docs-mcp-server
 
 ```bash
 # Core dependencies
-pip install langchain langchain-mcp-adapters python-dotenv
+pip install "langchain[mcp]" python-dotenv
 
 # Install at least ONE of the following based on your preferred LLM provider(s):
 pip install langchain-openai       # For OpenAI
@@ -227,24 +227,18 @@ You can modify the system prompt or use a different LLM by creating your own age
 
 ```python
 import asyncio
+from fastmcp.client.transports import StdioTransport
 from langchain.agents import create_agent
-from langchain_mcp_adapters.client import MultiServerMCPClient
-from langchain_mcp_adapters.tools import load_mcp_tools
+from langchain.mcp import MCPAdapter
 from langchain_openai import ChatOpenAI
 
 async def create_custom_agent():
-    # Configure MCP client
-    mcp_client = MultiServerMCPClient({
-        "qiskit-docs": {
-            "transport": "stdio",
-            "command": "qiskit-docs-mcp-server",
-            "args": [],
-        }
-    })
+    # Configure the MCP adapter
+    adapter = MCPAdapter(StdioTransport(command="qiskit-docs-mcp-server", args=[]))
 
-    # Use persistent session for efficient tool calls
-    async with mcp_client.session("qiskit-docs") as session:
-        tools = await load_mcp_tools(session)
+    # Keep one connection open for efficient tool calls
+    async with adapter:
+        tools = await adapter.list_tools()
 
         # Custom system prompt
         system_prompt = "You are a quantum computing documentation expert..."
@@ -252,7 +246,7 @@ async def create_custom_agent():
         llm = ChatOpenAI(model="gpt-4o", temperature=0)
         agent = create_agent(llm, tools, system_prompt=system_prompt)
 
-        # Use the agent within the session context
+        # Use the agent inside the async with block
         # ... your agent logic here ...
 
 asyncio.run(create_custom_agent())

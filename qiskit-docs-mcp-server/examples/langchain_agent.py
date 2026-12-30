@@ -27,7 +27,7 @@ Supported LLM Providers:
     - Watsonx: pip install langchain-ibm
 
 Requirements:
-    pip install langchain langchain-mcp-adapters python-dotenv
+    pip install "langchain[mcp]" python-dotenv
     pip install <provider-package>  # See above for your chosen provider
 
 Usage:
@@ -57,10 +57,10 @@ import asyncio
 import os
 
 from dotenv import load_dotenv
+from fastmcp.client.transports import StdioTransport
 from langchain.agents import create_agent
+from langchain.mcp import MCPAdapter
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_mcp_adapters.client import MultiServerMCPClient
-from langchain_mcp_adapters.tools import load_mcp_tools
 
 
 # Load environment variables
@@ -125,40 +125,38 @@ def get_llm(provider: str = "openai", model: str | None = None) -> BaseChatModel
         raise ValueError(f"Unknown provider: {provider}")
 
 
-def get_mcp_client() -> MultiServerMCPClient:
+def get_mcp_adapter() -> MCPAdapter:
     """
-    Create and configure the MCP client for qiskit-docs-mcp-server.
+    Create and configure the MCP adapter for qiskit-docs-mcp-server.
 
     Returns:
-        Configured MultiServerMCPClient instance
+        Configured MCPAdapter instance
     """
-    return MultiServerMCPClient(
-        {
-            "qiskit-docs": {
-                "transport": "stdio",
-                "command": "qiskit-docs-mcp-server",
-                "args": [],
-            }
-        }
+    # One server process over stdio, kept for every tool call while the adapter is open
+    return MCPAdapter(
+        StdioTransport(
+            command="qiskit-docs-mcp-server",
+            args=[],
+        )
     )
 
 
 async def create_docs_agent_with_session(
-    session, provider: str = "openai", model: str | None = None
+    adapter: MCPAdapter, provider: str = "openai", model: str | None = None
 ):
     """
-    Create a LangChain agent with MCP tools using an existing session.
+    Create a LangChain agent with MCP tools using an open adapter.
 
     Args:
-        session: Active MCP session
+        adapter: Open MCPAdapter, whose tools reuse its server process
         provider: LLM provider name
         model: Optional model name override
 
     Returns:
         Configured agent
     """
-    # Load MCP tools from the session
-    tools = await load_mcp_tools(session)
+    # Load MCP tools through the open adapter
+    tools = await adapter.list_tools()
 
     # Get LLM
     llm = get_llm(provider, model)
@@ -212,11 +210,11 @@ async def interactive_mode(provider: str = "openai", model: str | None = None):
 
     print("=" * 60)
 
-    mcp_client = get_mcp_client()
+    mcp_adapter = get_mcp_adapter()
 
     # Use persistent session for efficient tool calls
-    async with mcp_client.session("qiskit-docs") as session:
-        agent = await create_docs_agent_with_session(session, provider, model)
+    async with mcp_adapter as adapter:
+        agent = await create_docs_agent_with_session(adapter, provider, model)
 
         while True:
             try:
@@ -252,11 +250,11 @@ async def single_query_mode(query: str, provider: str = "openai", model: str | N
     print(f"\n🤖 Qiskit Docs Agent (Provider: {provider}, Model: {model or 'default'})")
     print("=" * 60)
 
-    mcp_client = get_mcp_client()
+    mcp_adapter = get_mcp_adapter()
 
     # Use persistent session for efficient tool calls
-    async with mcp_client.session("qiskit-docs") as session:
-        agent = await create_docs_agent_with_session(session, provider, model)
+    async with mcp_adapter as adapter:
+        agent = await create_docs_agent_with_session(adapter, provider, model)
 
         print(f"\n💬 Query: {query}")
         print("\n🤔 Agent: ", end="", flush=True)

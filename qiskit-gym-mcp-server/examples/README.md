@@ -76,7 +76,7 @@ pip install qiskit-gym-mcp-server
 
 ```bash
 # Core dependencies
-pip install langchain langchain-mcp-adapters python-dotenv
+pip install "langchain[mcp]" python-dotenv
 
 # Install ONE of the following based on your preferred LLM provider:
 pip install langchain-openai       # For OpenAI

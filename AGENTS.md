@@ -105,7 +105,7 @@ Each MCP server follows this standard structure:
 ├── examples/
 │   ├── README.md                # MCP server example documentation
 │   ├── langchain_agent.ipynb    # Interactive tutorial with step-by-step examples
-│   └── langchain_agent.py       # Command-line agent with multiple LLM provider support
+│   └── langchain_agent.py       # Command-line agent with multiple LLM provider support (uses langchain[mcp]'s MCPAdapter)
 ├── pyproject.toml               # Project metadata & dependencies
 ├── server.json                  # MCP Registry metadata (for publishing)
 ├── pytest.ini                   # pytest configuration (optional)
@@ -203,68 +203,31 @@ Each MCP server follows this standard structure:
 
 ### 3. Qiskit IBM Runtime MCP Server
 
-**Purpose**: Complete access to IBM Quantum cloud services
+**Purpose**: Accounts, instances, usage, backends, qubit layouts, and workloads on IBM Quantum
+Platform, through its REST APIs
 
 **Directory**: [`qiskit-ibm-runtime-mcp-server/`](qiskit-ibm-runtime-mcp-server/)
 
 **Core Files**:
-- `server.py`: FastMCP server with tool/resource definitions
-- `ibm_runtime.py`: Qiskit IBM Runtime integration (async)
-- `utils.py`: Account setup and circuit format utilities
+- `server.py`: FastMCP server, tool registration, and output schemas
+- `ibm_runtime.py`: Runtime REST API client (one host per region, chosen from the instance CRN)
+- `auth/iam.py`: IBM Cloud IAM token exchange and refresh
+- `domains/`: one module per area (jobs, sessions, workloads, backends, layouts, instances,
+  analytics, accounts, docs, plots)
 
-**Tools Provided**:
-
-*Account Management*:
-| Tool | Description |
-|------|-------------|
-| `setup_ibm_quantum_account_tool` | Configure IBM Quantum account |
-| `delete_saved_account_tool` | Delete a saved account from disk |
-| `list_saved_accounts_tool` | List all saved IBM Quantum accounts |
-| `active_account_info_tool` | Get info about the currently active account |
-| `active_instance_info_tool` | Get the active instance CRN |
-| `available_instances_tool` | List all accessible instances |
-| `usage_info_tool` | Get usage statistics and quota information |
-
-*Backend Discovery & Analysis*:
-| Tool | Description |
-|------|-------------|
-| `list_backends_tool` | Get available quantum backends |
-| `least_busy_backend_tool` | Find least busy operational backend |
-| `get_backend_properties_tool` | Get static backend properties (processor type, basis gates, qubit count) |
-| `get_backend_calibration_tool` | Get live calibration data (T1, T2, error rates, faulty qubits) |
-| `get_coupling_map_tool` | Get qubit connectivity (supports real and fake backends) |
-| `find_optimal_qubit_chains_tool` | Find best linear qubit chains by calibration quality |
-| `find_optimal_qv_qubits_tool` | Find optimal qubit subgraphs for Quantum Volume experiments |
-
-*Job Execution & Management*:
-| Tool | Description |
-|------|-------------|
-| `run_sampler_tool` | Run circuit with SamplerV2 (measurement counts). Includes dynamical decoupling and twirling |
-| `run_estimator_tool` | Run circuit with EstimatorV2 (expectation values). Includes ZNE error mitigation |
-| `list_my_jobs_tool` | List recent jobs |
-| `get_job_status_tool` | Check job status |
-| `get_job_results_tool` | Get measurement results from a completed job |
-| `cancel_job_tool` | Cancel a running/queued job |
-
-**Resources Provided**:
-| Resource URI | Description |
-|--------------|-------------|
-| `ibm://status` | Service status and connection info |
-| `circuits://bell-state` | Ready-to-run Bell state (entanglement) circuit |
-| `circuits://ghz-state` | Ready-to-run 3-qubit GHZ state circuit |
-| `circuits://random` | Ready-to-run quantum random number generator circuit |
-| `circuits://superposition` | Ready-to-run single-qubit superposition circuit |
-| `ibm://backends/{backend_name}` | Properties for a specific backend |
-| `ibm://jobs/{job_id}` | Status of a specific job |
+**Tools Provided**: 42 tools in 8 groups: accounts and users, instances, usage analytics,
+workloads (jobs, sessions, batches, and IBM Quantum Function runs), backends, qubit layouts, charts,
+and documentation. 9 of them make changes, and `READ_ONLY_MODE=true` leaves them out. It does
+not run circuits. Every tool is listed in
+[`qiskit-ibm-runtime-mcp-server/docs/README.md`](qiskit-ibm-runtime-mcp-server/docs/README.md).
 
 **Environment Variables**:
-- `QISKIT_IBM_TOKEN`: IBM Quantum API token (optional, can use saved credentials)
-- `QISKIT_IBM_RUNTIME_MCP_INSTANCE`: IBM Quantum instance CRN (optional, speeds up startup)
+- `IBM_CLOUD_API_KEY`: IBM Cloud API key (required; falls back to `QISKIT_IBM_TOKEN`)
+- `IBM_QUANTUM_SERVICE_CRN`: default instance CRN (optional; falls back to
+  `QISKIT_IBM_RUNTIME_MCP_INSTANCE`)
+- `READ_ONLY_MODE`: `true` to leave out the tools that make changes
 
-**Credential Resolution Priority**:
-1. Explicit token passed to `setup_ibm_quantum_account()`
-2. `QISKIT_IBM_TOKEN` environment variable
-3. Saved credentials in `~/.qiskit/qiskit-ibm.json`
+**Python**: 3.11 to 3.14. The package keeps its own `mypy.ini` and `ruff.toml`.
 
 ---
 
@@ -444,13 +407,13 @@ AI Assistant → MCP Client → search_docs_tool / get_page_tool
 
 ### IBM Runtime Server
 ```
-AI Assistant → MCP Client → setup_ibm_quantum_account tool
+AI Assistant → MCP Client → tool call (stdio)
                                   ↓
-                       ibm_runtime.py (async functions)
+                IAM token (from IBM_CLOUD_API_KEY, refreshed automatically)
                                   ↓
-                         QiskitRuntimeService
+     IBM Quantum Runtime REST API (per region) + IBM Cloud APIs (accounts, instances, users)
                                   ↓
-                    Backend info / Job management / Results
+          JSON answer (usage, workloads, backends, layouts, charts)
 ```
 
 ### IBM Transpiler Server

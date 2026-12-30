@@ -1,6 +1,6 @@
 [project]
 name = "qiskit-mcp-servers"
-version = "0.12.2"
+version = "0.13.0"
 description = "Model Context Protocol servers for IBM Quantum services and Qiskit"
 readme = "README.md"
 requires-python = ">=3.10,<3.15"
@@ -27,7 +27,7 @@ classifiers = [
 dependencies = [
     "qiskit-mcp-server>=0.3.3",
     "qiskit-docs-mcp-server>=0.3.1",
-    "qiskit-ibm-runtime-mcp-server>=0.6.3",
+    "qiskit-ibm-runtime-mcp-server>=1.0.0; python_version >= '3.11'",
     "qiskit-ibm-transpiler-mcp-server>=0.4.2",
 ]
 
@@ -35,14 +35,14 @@ dependencies = [
 # Install individual servers
 qiskit = ["qiskit-mcp-server>=0.3.3"]
 docs = ["qiskit-docs-mcp-server>=0.3.1"]
-runtime = ["qiskit-ibm-runtime-mcp-server>=0.6.3"]
+runtime = ["qiskit-ibm-runtime-mcp-server>=1.0.0; python_version >= '3.11'"]
 transpiler = ["qiskit-ibm-transpiler-mcp-server>=0.4.2"]
 gym = ["qiskit-gym-mcp-server>=0.4.3"]
 # Install all servers (core + community)
 all = [
     "qiskit-mcp-server>=0.3.3",
     "qiskit-docs-mcp-server>=0.3.1",
-    "qiskit-ibm-runtime-mcp-server>=0.6.3",
+    "qiskit-ibm-runtime-mcp-server>=1.0.0; python_version >= '3.11'",
     "qiskit-ibm-transpiler-mcp-server>=0.4.2",
     "qiskit-gym-mcp-server>=0.4.3",
 ]
@@ -145,8 +145,7 @@ dev = [
 ]
 examples = [
     "deepagents>=0.1.0; python_version >= '3.11'",
-    "langchain>=1.2.0",
-    "langchain-mcp-adapters>=0.1.0",
+    "langchain[mcp]>=1.7.1",
     "langchain-anthropic>=1.0.0",
     "python-dotenv>=1.0.0",
 ]

@@ -1,0 +1,91 @@
+{
+ "results": [
+  {
+   "id": "docs_heading-en-3482",
+   "url": "https://quantum.cloud.ibm.com/docs/en/tutorials/simulate-kicked-ising-tem#error-mitigation-with-tem",
+   "pageTitle": "Simulate a kicked Ising model with the TEM function",
+   "module": "tutorials",
+   "section": "Tutorials",
+   "language": "en",
+   "title": "<em>Error</em> <em>mitigation</em> with TEM",
+   "text": "We provide here a circuit that implements the kicked Ising…",
+   "level": "2"
+  },
+  {
+   "id": "docs_heading-en-2670",
+   "url": "https://quantum.cloud.ibm.com/docs/en/tutorials/combine-error-mitigation-techniques#combine-error-mitigation-options-with-the-estimator-primitive",
+   "pageTitle": "Combine error mitigation options with the Estimator primitive",
+   "module": "tutorials",
+   "section": "Tutorials",
+   "language": "en",
+   "title": "Combine <em>error</em> <em>mitigation</em> options with the Estimator primitive",
+   "text": "Usage estimate: 7 minutes on a Heron r2 processor (NOTE…",
+   "level": "1"
+  },
+  {
+   "id": "docs_heading-en-3100",
+   "url": "https://quantum.cloud.ibm.com/docs/en/tutorials/pec-with-shaded-lightcones#slc-error-mitigation-workflow-at-a-glance",
+   "pageTitle": "Probabilistic error cancellation with shaded lightcones",
+   "module": "tutorials",
+   "section": "Tutorials",
+   "language": "en",
+   "title": "SLC <em>error</em>-<em>mitigation</em> workflow at a glance",
+   "text": "…noise model with\none- and two-qubit Pauli error rates…",
+   "level": "3"
+  },
+  {
+   "id": "docs_heading-en-3195",
+   "url": "https://quantum.cloud.ibm.com/docs/en/tutorials/propagated-noise-absorption#modular-error-mitigation-with-samplomatic-and-executor",
+   "pageTitle": "Improve expectation values with propagated noise absorption (PNA)",
+   "module": "tutorials",
+   "section": "Tutorials",
+   "language": "en",
+   "title": "Modular <em>error</em> <em>mitigation</em> with Samplomatic and Executor",
+   "text": "…approach builds upon a modular error-mitigation architecture in Qiskit",
+   "level": "3"
+  },
+  {
+   "id": "docs_heading-en-3328",
+   "url": "https://quantum.cloud.ibm.com/docs/en/tutorials/readout-error-mitigation-sampler#readout-error-mitigation-for-the-sampler-primitive-using-m3",
+   "pageTitle": "Readout error mitigation for the Sampler primitive using M3",
+   "module": "tutorials",
+   "section": "Tutorials",
+   "language": "en",
+   "title": "Readout <em>error</em> <em>mitigation</em> for the Sampler primitive using M3",
+   "text": "Usage estimate: under one minute on a Heron r2 processor…",
+   "level": "1"
+  },
+  {
+   "id": "docs_section-en-3005",
+   "url": "https://quantum.cloud.ibm.com/docs/en/tutorials/probabilistic-error-amplification#prerequisites",
+   "pageTitle": "Utility-scale error mitigation with probabilistic error amplification",
+   "module": "tutorials",
+   "section": "Tutorials",
+   "language": "en",
+   "title": "Prerequisites",
+   "text": "* The <em>Error</em> <em>mitigation</em> lesson of the Utility-scale quantum computing…"
+  },
+  {
+   "id": "docs_heading-en-3153",
+   "url": "https://quantum.cloud.ibm.com/docs/en/tutorials/probabilistic-error-amplification#utility-scale-error-mitigation-with-probabilistic-error-amplification",
+   "pageTitle": "Utility-scale error mitigation with probabilistic error amplification",
+   "module": "tutorials",
+   "section": "Tutorials",
+   "language": "en",
+   "title": "Utility-scale <em>error</em> <em>mitigation</em> with probabilistic <em>error</em> amplification",
+   "text": "Usage estimate: 14 minutes on a Heron r3 processor (NOTE…",
+   "level": "1"
+  },
+  {
+   "id": "docs_section-en-2966",
+   "url": "https://quantum.cloud.ibm.com/docs/en/tutorials/pec-with-shaded-lightcones#small-scale-simulator-example",
+   "pageTitle": "Probabilistic error cancellation with shaded lightcones",
+   "module": "tutorials",
+   "section": "Tutorials",
+   "language": "en",
+   "title": "Small-scale simulator example",
+   "text": "Like other learning-based <em>error</em> <em>mitigation</em> methods, PEC with shaded…"
+  }
+ ],
+ "githubLink": "https://github.com/search?q=error+mitigation+org%3AQiskit&type=code"
+}

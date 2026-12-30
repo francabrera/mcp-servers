@@ -12,7 +12,7 @@ The agent can interact with qiskit-gym to:
 - Manage models (save, load, list, delete)
 
 Prerequisites:
-    pip install langchain langchain-mcp-adapters python-dotenv
+    pip install "langchain[mcp]" python-dotenv
     pip install langchain-openai  # or your preferred LLM provider
 
 Environment variables:
@@ -34,13 +34,13 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
+from fastmcp.client.transports import StdioTransport
 
 # LangChain imports
 from langchain.agents import create_agent
+from langchain.mcp import MCPAdapter
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage
-from langchain_mcp_adapters.client import MultiServerMCPClient
-from langchain_mcp_adapters.tools import load_mcp_tools
 
 
 # Load environment variables from .env file (relative to this script's location)
@@ -202,8 +202,8 @@ def get_llm(provider: str, model: str | None = None) -> BaseChatModel:
         raise ValueError(f"Unknown provider: {provider}")
 
 
-def get_mcp_client() -> MultiServerMCPClient:
-    """Create and return an MCP client configured for the Qiskit Gym MCP server."""
+def get_mcp_adapter() -> MCPAdapter:
+    """Create and return an MCP adapter configured for the Qiskit Gym MCP server."""
     # Pass relevant environment variables to the MCP server subprocess
     server_env = {}
     for key in [
@@ -216,33 +216,31 @@ def get_mcp_client() -> MultiServerMCPClient:
         if key in os.environ:
             server_env[key] = os.environ[key]
 
-    return MultiServerMCPClient(
-        {
-            "qiskit-gym": {
-                "transport": "stdio",
-                "command": "qiskit-gym-mcp-server",
-                "args": [],
-                "env": server_env,
-            }
-        }
+    # One server process over stdio, kept for every tool call while the adapter is open
+    return MCPAdapter(
+        StdioTransport(
+            command="qiskit-gym-mcp-server",
+            args=[],
+            env=server_env,
+        )
     )
 
 
 async def create_gym_agent_with_session(
-    session: Any, provider: str = "openai", model: str | None = None
+    adapter: MCPAdapter, provider: str = "openai", model: str | None = None
 ) -> Any:
-    """Create a LangChain agent using an existing MCP session.
+    """Create a LangChain agent using an open MCP adapter.
 
     Args:
-        session: An active MCP session
+        adapter: An open MCPAdapter, whose tools reuse its server process
         provider: The LLM provider to use
         model: Optional model name override
 
     Returns:
         A configured LangChain agent
     """
-    # Load tools from the existing session
-    tools = await load_mcp_tools(session)
+    # Load tools through the open adapter
+    tools = await adapter.list_tools()
     print(f"Loaded {len(tools)} tools from MCP server:")
     for tool in tools:
         print(f"  - {tool.name}")
@@ -300,11 +298,11 @@ async def interactive_session(provider: str, model: str | None) -> None:
     print("\nStarting MCP server and creating agent...")
     print("(This may take a few seconds on first run)\n")
 
-    mcp_client = get_mcp_client()
+    mcp_adapter = get_mcp_adapter()
 
     # Use persistent session for efficient tool calls
-    async with mcp_client.session("qiskit-gym") as session:
-        agent = await create_gym_agent_with_session(session, provider, model)
+    async with mcp_adapter as adapter:
+        agent = await create_gym_agent_with_session(adapter, provider, model)
 
         print("\n" + "-" * 60)
         print("Agent ready! You can train RL models and synthesize quantum circuits.")
@@ -365,10 +363,10 @@ async def single_query_mode(provider: str, model: str | None) -> None:
     print("Qiskit Gym Agent - Single Query Mode")
     print("=" * 60)
 
-    mcp_client = get_mcp_client()
+    mcp_adapter = get_mcp_adapter()
 
-    async with mcp_client.session("qiskit-gym") as session:
-        agent = await create_gym_agent_with_session(session, provider, model)
+    async with mcp_adapter as adapter:
+        agent = await create_gym_agent_with_session(adapter, provider, model)
 
         query = """Please help me train an RL model for qubit routing:
 1. Create a permutation environment for a 5-qubit linear chain topology

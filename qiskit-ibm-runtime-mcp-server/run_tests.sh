@@ -1,44 +1,23 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Run the full local check suite (mirrors upstream CI).
+set -euo pipefail
 
-# Qiskit IBM Runtime MCP Server - Test Runner Script
-
-set -e
-
-echo "🧪 Running Qiskit IBM Runtime MCP Server Tests"
-echo "=============================================="
-
-# Install test dependencies
-echo "📦 Installing test dependencies..."
-uv sync --group dev --group test
-
-# Run linting
-echo ""
-echo "🔍 Running code linting..."
+echo "==> ruff check"
 uv run ruff check src tests
+echo "==> ruff format --check"
 uv run ruff format --check src tests
+echo "==> mypy"
+uv run mypy --config-file mypy.ini src
+echo "==> bandit"
+uv run bandit -c pyproject.toml -r src
+echo "==> pytest"
+uv run pytest tests/ -v --cov=src --cov-report=term-missing
 
-# Run type checking
-echo ""
-echo "🔬 Running type checking..."
-uv run mypy src
+echo "==> license headers"
+missing=0
+while IFS= read -r f; do
+  head -1 "$f" | grep -q '^# This code is part of Qiskit\.$' || { echo "MISSING HEADER: $f"; missing=1; }
+done < <(find src tests -name '*.py')
+[ "$missing" -eq 0 ] || { echo "license header check FAILED"; exit 1; }
 
-# Run unit tests
-echo ""
-echo "🧪 Running unit tests..."
-uv run pytest tests/ -v -m "not integration" --cov=src --cov-report=term-missing
-
-# Run integration tests
-echo ""
-echo "🔗 Running integration tests..."
-uv run pytest tests/ -v -m "integration" --cov=src --cov-append --cov-report=term-missing
-
-# Generate coverage report
-echo ""
-echo "📊 Generating coverage report..."
-uv run pytest tests/ --cov=src --cov-report=html --cov-report=xml
-
-echo ""
-echo "✅ All tests completed successfully!"
-echo "📋 Coverage report generated in htmlcov/index.html"
-
-# Assisted by watsonx Code Assistant
+echo "All checks passed."

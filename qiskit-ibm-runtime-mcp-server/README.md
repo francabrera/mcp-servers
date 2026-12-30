@@ -4,654 +4,483 @@
 
 <!-- mcp-name: io.github.Qiskit/qiskit-ibm-runtime-mcp-server -->
 
-A comprehensive Model Context Protocol (MCP) server that provides AI assistants with access to IBM Quantum computing services through Qiskit IBM Runtime. This server enables quantum circuit creation, execution, and management directly from AI conversations.
+Ask your AI assistant about your IBM Quantum Platform account in plain language: "How much of
+our Premium plan have we used this month?", "Why did my last job fail?", "Which backend has the
+lowest two-qubit error today?" The assistant looks the answer up in your account, so its reply
+is based on your own usage, jobs, and backends.
 
-## Features
+MCP (Model Context Protocol) is an open standard for connecting AI assistants to tools and
+data. Many assistants support it, such as Claude Code, Claude Desktop, IBM Bob, VS Code, and
+Cursor, and agents built with frameworks like LangChain. Add this server to one of them, and the
+assistant can work with your IBM Quantum accounts, instances, usage, backends, and workloads.
 
-- **Circuit Execution with Primitives**: Run circuits using EstimatorV2 (expectation values) and SamplerV2 (measurement sampling) with built-in error mitigation
-- **Quantum Backend Management**: List, inspect, and get calibration data for quantum backends
-- **Qubit Optimization**: Find optimal qubit chains and subgraphs based on real-time calibration data
-- **Job Management**: Monitor, cancel, and retrieve job results
-- **Account Management**: Easy setup and configuration of IBM Quantum accounts
+- [Why use it](#why-use-it)
+- [What you can ask](#what-you-can-ask)
+- [Install](#install)
+- [Without an account](#without-an-account)
+- [Add the Qiskit skills](#add-the-qiskit-skills)
+- [Tips for better answers](#tips-for-better-answers)
+- [What the server can change, and what it can't](#what-the-server-can-change-and-what-it-cant)
+- [Security and privacy](#security-and-privacy)
+- [Upgrading from an earlier version](#upgrading-from-an-earlier-version)
+- [Reference](#reference)
 
-## Prerequisites
+## Why use it
 
-- Python 3.10 or higher
-- IBM Quantum account (free at [quantum.cloud.ibm.com](https://quantum.cloud.ibm.com))
-- IBM Quantum API token
+Without the server, an assistant can only explain how IBM Quantum works in general, or write
+code for you to run. With it, the assistant reads your own data, so you can:
 
-## Installation
+- **Get answers, not code.** Ask a question and get the answer. You don't need to write a
+  script, read API docs, or copy IDs between web pages.
+- **Ask about everything at once.** One question can cover every instance, every region, and
+  every user in an account. The assistant gathers and combines the data for you.
+- **Get the platform's figures.** Usage, allocations, and limits come from the platform, in the
+  same units as the IBM Quantum web UI (resource units, or RU), so the assistant has nothing to
+  estimate.
+- **Keep the context.** Ask follow-up questions: "Which of those jobs failed?", "Show me the
+  results of the second one", "Chart it by week."
 
-### Install from PyPI
+## What you can ask
 
-The easiest way to install is via pip:
+These are example prompts. Write them your own way: the assistant works out what it needs to
+look up.
+
+### Plans, usage, and capacity
+
+For account admins and anyone who manages a team's quantum budget.
+
+- "How much of our plan have we used in the current period, and how much is left?"
+- "Show our usage per day for the last 28 days as a chart."
+- "Who are the top five users by usage on our Premium plan in the last 28 days?"
+
+### Instances and allocations
+
+- "List all our instances with their plan, region, allocation, and limit."
+- "Which instances use most of their allocation, and which use almost none? Suggest how to
+  rebalance the allocation between them."
+- "Move 200 RU of allocation from team-a to team-b."
+
+### IBM Quantum Functions
+
+The assistant can check which functions you have access to, on which instance, and on which
+business model. It can't grant access: that is set on your plan and instances.
+
+- "Which IBM Quantum Functions can I use, and on which instances?"
+- "Which IBM Quantum Functions does our Premium plan include, and which instances have each one
+  enabled?"
+- "How do I get access to an IBM Quantum Function I don't have yet?"
+
+### Jobs, sessions, and batches
+
+For researchers who want to follow their own work.
+
+- "Did any of my jobs fail this week? Why did they fail?"
+- "My job d4x… failed with error 1517. What does that mean, and how do I fix it?"
+- "Plot the results of job d4x… as a histogram of the top 20 bitstrings."
+
+### Backends and calibration
+
+- "Which backends can I use, and how long are their queues right now?"
+- "Which backend has the lowest two-qubit gate error today?"
+- "Draw the topology of ibm_fez and color the qubits by readout error."
+
+### Choosing qubits for a circuit
+
+- "Find the best line of 20 connected qubits on ibm_kingston for my circuit."
+- "Find the best compact group of 5 qubits for a Quantum Volume circuit, and draw it on the
+  device."
+- "The transpiler gave me this layout: [3, 4, 5, 6, 7]. Is there a better one on the same
+  backend?"
+
+### Running circuits
+
+For anyone who wants to try a circuit without writing a script. Paste an OpenQASM 3 circuit,
+or describe a small one and let the assistant write it.
+
+- "How much would it cost to run this circuit on ibm_kingston with 4,096 shots?"
+- "Run this Bell circuit on the least busy backend with 1,000 shots, and show me the counts."
+- "Run my circuit with gate and measurement twirling, then plot the 20 most frequent
+  bitstrings."
+- "How much did that run actually cost, compared with the estimate?"
+
+The server always estimates the cost first and asks you before it runs anything on a QPU.
+Free estimates need a Flex, Premium, or On-Prem plan; on other plans it asks without one. If
+the instance has reached its limit, it says so and runs nothing. Jobs it runs are tagged
+`mcp`. Running circuits is off when `READ_ONLY_MODE=true`.
+
+### Documentation
+
+- "How do I set the optimization level in the transpiler?"
+- "Find a tutorial that uses the Estimator primitive with error mitigation."
+- "List all the tutorials."
+
+## Install
+
+The server runs on your computer, and your assistant starts it when it needs it. Setup takes
+three steps: get an API key, install uv, and add the server to your assistant.
+
+### 1. Get an IBM Cloud API key
+
+You need an IBM Cloud account with access to IBM Quantum Platform. If you don't have one, sign
+up at [quantum.cloud.ibm.com](https://quantum.cloud.ibm.com). A free plan is available.
+
+Create an API key on the [IBM Quantum Platform](https://quantum.cloud.ibm.com) home page, or in
+IBM Cloud under **Manage > Access (IAM) > API keys**. Copy the key when it is shown: you can't
+see it again later. The server has the same access as the key's user, nothing more.
+
+The key is optional. Without one, the server starts in public mode, with the documentation and
+the public backend data only. See [Without an account](#without-an-account).
+
+### 2. Install uv
+
+The setups below run the server with `uvx`, from [uv](https://docs.astral.sh/uv/). `uvx`
+downloads the server, and a Python version it can run on, the first time your assistant starts
+it.
+
+```bash
+# macOS and Linux
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# macOS with Homebrew
+brew install uv
+
+# Windows (PowerShell)
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+To use pip instead, install the server in Python 3.11 or later, then use the command
+`qiskit-ibm-runtime-mcp-server` wherever the setups below run `uvx`:
 
 ```bash
 pip install qiskit-ibm-runtime-mcp-server
 ```
 
-### Install from Source
+### 3. Add the server to your assistant
 
-This project recommends using [uv](https://astral.sh/uv) for virtual environments and dependencies management. If you don't have `uv` installed, check out the instructions in <https://docs.astral.sh/uv/getting-started/installation/>
+Replace `<your-api-key>` with your key in the configuration for your assistant. After you add
+the server, ask a first question, such as "Which IBM Quantum instances do I have?"
 
-### Setting up the Project with uv
+`IBM_CLOUD_API_KEY` is optional in every setup below: leave it out (in Claude Code, leave out
+the `-e` line) to run the server [without an account](#without-an-account). Add it later to get
+every tool, then restart the assistant or reconnect the server.
 
-1. **Initialize or sync the project**:
-   ```bash
-   # This will create a virtual environment and install dependencies
-   uv sync
-   ```
+<details open>
+<summary><strong>Claude Code</strong></summary>
 
-2. **Get your IBM Quantum token** (if you don't have saved credentials):
-   - Visit [IBM Quantum](https://quantum.cloud.ibm.com/)
-   - Find your API key. From the [dashboard](https://quantum.cloud.ibm.com/), create your API key, then copy it to a secure location so you can use it for authentication. [More information](https://quantum.cloud.ibm.com/docs/en/guides/save-credentials)
-
-3. **Configure your credentials** (choose one method):
-
-   **Option A: Environment Variable (Recommended)**
-   ```bash
-   # Copy the example environment file
-   cp .env.example .env
-
-   # Edit .env and add your IBM Quantum API token
-   export QISKIT_IBM_TOKEN="your_token_here"
-
-   # Optional: Set instance for faster startup (skips instance lookup)
-   export QISKIT_IBM_RUNTIME_MCP_INSTANCE="your-instance-crn"
-   ```
-
-   **Option B: Save Credentials Locally**
-   ```python
-   from qiskit_ibm_runtime import QiskitRuntimeService
-
-   # Save your credentials (one-time setup)
-   QiskitRuntimeService.save_account(
-       channel="ibm_quantum_platform",
-       token="your_token_here",
-       overwrite=True
-   )
-   ```
-   This stores your credentials in `~/.qiskit/qiskit-ibm.json`
-
-   **Option C: Pass Token Directly**
-   ```python
-   # Provide token when setting up the account
-   await setup_ibm_quantum_account_tool(token="your_token_here")
-   ```
-
-   **Credential Resolution Priority:**
-   The server looks for credentials in this order:
-   1. Explicit token passed to `setup_ibm_quantum_account_tool()`
-   2. `QISKIT_IBM_TOKEN` environment variable
-   3. Saved credentials in `~/.qiskit/qiskit-ibm.json`
-
-   **Instance Configuration (Optional):**
-   To speed up service initialization, you can specify your IBM Quantum instance:
-   - Set `QISKIT_IBM_RUNTIME_MCP_INSTANCE` environment variable with your instance CRN
-   - This skips the automatic instance lookup which can be slow
-   - Find your instance CRN in [IBM Quantum Platform](https://quantum.cloud.ibm.com/instances)
-
-   **Instance Priority:**
-   - If you saved credentials with an instance (via `save_account(instance="...")`), the SDK uses it automatically
-   - `QISKIT_IBM_RUNTIME_MCP_INSTANCE` **overrides** any instance saved in credentials
-   - If neither is set, the SDK performs a slow lookup across all instances
-
-   > **Note:** `QISKIT_IBM_RUNTIME_MCP_INSTANCE` is an MCP server-specific variable, not a standard Qiskit SDK environment variable.
-
-## Quick Start
-
-### Running the Server
+Run this in a terminal:
 
 ```bash
-uv run qiskit-ibm-runtime-mcp-server
+claude mcp add qiskit-ibm-runtime --scope user \
+  -e IBM_CLOUD_API_KEY=<your-api-key> \
+  -- uvx qiskit-ibm-runtime-mcp-server
 ```
 
-The server will start and listen for MCP connections.
+`--scope user` makes the server available in all your projects. Run `claude mcp list` to check
+that it connects.
 
-### Basic Usage Examples
+</details>
 
-#### Async Usage (Library)
+<details>
+<summary><strong>IBM Bob</strong></summary>
 
-```python
-# 1. Setup IBM Quantum Account (optional if credentials already configured)
-# Will use saved credentials or environment variable if token not provided
-await setup_ibm_quantum_account()  # Uses saved credentials/env var
-# OR
-await setup_ibm_quantum_account(token="your_token_here")  # Explicit token
+1. In Bob, open **Settings**, then the **MCP** tab.
+2. Click **Edit Global MCP** to open `~/.bob/settings/mcp.json`, which applies to all your
+   workspaces. (**Edit Project MCP** opens `.bob/mcp.json` in your project instead.)
+3. Add the server to `mcpServers`, and save the file:
 
-# 2. List Available Backends (no setup needed if credentials are saved)
-backends = await list_backends()
-print(f"Available backends: {len(backends['backends'])}")
+   ```json
+   {
+     "mcpServers": {
+       "qiskit-ibm-runtime": {
+         "command": "uvx",
+         "args": ["qiskit-ibm-runtime-mcp-server"],
+         "env": {
+           "IBM_CLOUD_API_KEY": "<your-api-key>"
+         },
+         "alwaysAllow": [],
+         "disabled": false
+       }
+     }
+   }
+   ```
 
-# 3. Get the least busy backend
-backend = await least_busy_backend()
-print(f"Least busy backend: {backend}")
+4. Check that the server shows as connected in the **MCP** tab.
 
-# 4. Get backend's properties
-backend_props = await get_backend_properties("backend_name")
-print(f"Backend_name properties: {backend_props}")
+Bob Shell reads the same files. Keep your key in the global file: a project's `.bob/mcp.json`
+is often shared through version control, so don't put a key in one that is.
 
-# 5. List recent jobs
-jobs = await list_my_jobs(10)
-print(f"Last 10 jobs: {jobs}")
+</details>
 
-# 6. Get job status
-job_status = await get_job_status("job_id")
-print(f"Job status: {job_status}")
+<details>
+<summary><strong>Claude Desktop</strong></summary>
 
-# 7. Get job results (when job is DONE)
-results = await get_job_results("job_id")
-print(f"Counts: {results['counts']}")
+1. In Claude Desktop, open **Settings > Developer**, and click **Edit Config**. This opens
+   `claude_desktop_config.json`.
+2. Add the server to `mcpServers`, and save the file:
 
-# 8. Cancel job
-cancelled_job = await cancel_job("job_id")
-print(f"Cancelled job: {cancelled_job}")
+   ```json
+   {
+     "mcpServers": {
+       "qiskit-ibm-runtime": {
+         "command": "uvx",
+         "args": ["qiskit-ibm-runtime-mcp-server"],
+         "env": {
+           "IBM_CLOUD_API_KEY": "<your-api-key>"
+         }
+       }
+     }
+   }
+   ```
+
+3. Quit Claude Desktop completely and open it again.
+
+If the server doesn't start, Claude Desktop may not find `uvx`. Run `which uvx` (macOS and
+Linux) or `where uvx` (Windows), and put the full path in `command`.
+
+</details>
+
+<details>
+<summary><strong>VS Code</strong></summary>
+
+Add a `.vscode/mcp.json` file to your workspace, or run **MCP: Open User Configuration** from
+the Command Palette to add the server for all workspaces. VS Code uses `servers`, not
+`mcpServers`. This configuration asks for your key the first time the server starts, and
+stores it securely, so the key is not in the file:
+
+```json
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "ibm-cloud-api-key",
+      "description": "IBM Cloud API key",
+      "password": true
+    }
+  ],
+  "servers": {
+    "qiskit-ibm-runtime": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["qiskit-ibm-runtime-mcp-server"],
+      "env": {
+        "IBM_CLOUD_API_KEY": "${input:ibm-cloud-api-key}"
+      }
+    }
+  }
+}
 ```
 
-#### Sync Usage (Scripts, Jupyter)
+Then use the server from Copilot Chat in agent mode.
 
-For frameworks that don't support async operations, all async functions have a `.sync` attribute:
+</details>
 
-```python
-from qiskit_ibm_runtime_mcp_server.ibm_runtime import (
-    setup_ibm_quantum_account,
-    list_backends,
-    least_busy_backend,
-    get_backend_properties,
-    get_backend_calibration,
-    get_coupling_map,
-    find_optimal_qubit_chains,
-    find_optimal_qv_qubits,
-    run_estimator,
-    run_sampler,
-    list_my_jobs,
-    get_job_status,
-    get_job_results,
-    cancel_job
-)
+<details>
+<summary><strong>Cursor</strong></summary>
 
-# Optional: Setup account if not already configured
-# Will automatically use QISKIT_IBM_TOKEN env var or saved credentials
-setup_ibm_quantum_account.sync()  # No token needed if already configured
+Open **Cursor Settings > MCP**, and add a server. Or add it to `~/.cursor/mcp.json` (all
+projects) or `.cursor/mcp.json` (one project):
 
-# Use .sync for synchronous execution - no setup needed if credentials saved
-backends = list_backends.sync()
-print(f"Available backends: {backends['total_backends']}")
-
-# Get least busy backend
-backend = least_busy_backend.sync()
-print(f"Least busy: {backend['backend_name']}")
-
-# Find optimal qubit chains for linear experiments
-chains = find_optimal_qubit_chains.sync(backend['backend_name'], chain_length=5)
-print(f"Best chain: {chains['chains'][0]['qubits']}")
-
-# Find optimal qubits for Quantum Volume experiments
-qv_qubits = find_optimal_qv_qubits.sync(backend['backend_name'], num_qubits=5)
-print(f"Best QV subgraph: {qv_qubits['subgraphs'][0]['qubits']}")
-
-# Works in Jupyter notebooks (handles nested event loops automatically)
-jobs = list_my_jobs.sync(limit=5)
-print(f"Recent jobs: {len(jobs['jobs'])}")
+```json
+{
+  "mcpServers": {
+    "qiskit-ibm-runtime": {
+      "command": "uvx",
+      "args": ["qiskit-ibm-runtime-mcp-server"],
+      "env": {
+        "IBM_CLOUD_API_KEY": "<your-api-key>"
+      }
+    }
+  }
+}
 ```
 
-**LangChain Integration Example:**
+</details>
 
-> **Note:** To run LangChain examples you will need to install the dependencies:
-> ```bash
-> pip install langchain langchain-mcp-adapters langchain-openai python-dotenv
-> ```
+<details>
+<summary><strong>Other assistants and agents</strong></summary>
 
-```python
-import asyncio
-import os
-from langchain.agents import create_agent
-from langchain_mcp_adapters.client import MultiServerMCPClient
-from langchain_mcp_adapters.tools import load_mcp_tools
-from langchain_openai import ChatOpenAI
-from dotenv import load_dotenv
+Any MCP client that can start a local (stdio) server works. Configure it to run the command
+`uvx qiskit-ibm-runtime-mcp-server` with the environment variable `IBM_CLOUD_API_KEY` set to
+your key. For a LangChain agent, see [examples](examples).
 
-# Load environment variables (QISKIT_IBM_TOKEN, OPENAI_API_KEY, etc.)
-load_dotenv()
+</details>
 
-async def main():
-    # Configure MCP client
-    mcp_client = MultiServerMCPClient({
-        "qiskit-ibm-runtime": {
-            "transport": "stdio",
-            "command": "qiskit-ibm-runtime-mcp-server",
-            "args": [],
-            "env": {
-                "QISKIT_IBM_TOKEN": os.getenv("QISKIT_IBM_TOKEN", ""),
-                "QISKIT_IBM_RUNTIME_MCP_INSTANCE": os.getenv("QISKIT_IBM_RUNTIME_MCP_INSTANCE", ""),
-            },
-        }
-    })
+### Optional settings
 
-    # Use persistent session for efficient tool calls
-    async with mcp_client.session("qiskit-ibm-runtime") as session:
-        tools = await load_mcp_tools(session)
+Add these to the same `env` block as your key.
 
-        # Create agent with LLM
-        llm = ChatOpenAI(model="gpt-5.2", temperature=0)
-        agent = create_agent(llm, tools)
+| Setting | What it does |
+|---|---|
+| `IBM_QUANTUM_SERVICE_CRN` | Your default instance, by its CRN. Questions about jobs and backends then default to it, and you can still ask about other instances. Without it, the assistant asks which instance you mean, or looks across all of them. |
+| `READ_ONLY_MODE` | Set to `true` to turn off the tools that make changes or run circuits (see [below](#what-the-server-can-change-and-what-it-cant)). |
 
-        # Run a query
-        response = await agent.ainvoke("What QPUs are available and which one is least busy?")
-        print(response)
+For charts as images, in assistants that show images, run the server with its `png` extra. Use
+these `args` in place of `["qiskit-ibm-runtime-mcp-server"]`:
 
-asyncio.run(main())
+```json
+"args": ["--from", "qiskit-ibm-runtime-mcp-server[png]", "qiskit-ibm-runtime-mcp-server"]
 ```
 
-For more LLM providers (Anthropic, Google, Ollama, Watsonx) and detailed examples including Jupyter notebooks, see the [examples/](examples/) directory.
+Every setting is listed in the [reference](docs/README.md#configuration).
 
+### Troubleshooting
 
-## API Reference
+- **The server doesn't start, or the assistant says `uvx` was not found.** Put the full path to
+  `uvx` in `command` (`which uvx` or `where uvx` shows it), and restart the assistant.
+- **"Provided API key could not be found" or another 400 or 401 error from IAM.** The key is
+  wrong or was deleted. Create a new one and update your configuration.
+- **A question fails with a permission error.** The assistant tells you which IBM Cloud
+  permission is missing. Ask your account admin for it.
+- **The assistant says the server runs without an API key.** The server did not find
+  `IBM_CLOUD_API_KEY`, so it started in public mode. Check that the key is in the `env` block
+  of this server's entry, then restart the assistant or reconnect the server.
+- **To test the server outside an assistant,** run the MCP Inspector:
+  `npx @modelcontextprotocol/inspector uvx qiskit-ibm-runtime-mcp-server`.
 
-### Tools
+## Without an account
 
-These are the names MCP clients see in `tools/list`. Hosts can add a prefix to them (for example `mcp__<server>__<tool>`), so check how your client shows the name before you write an allowlist or a permission rule. The Python functions in `qiskit_ibm_runtime_mcp_server.ibm_runtime` (see [Sync Usage](#sync-usage-scripts-jupyter)) have the same names without the `_tool` suffix.
+You can try the server without an IBM Cloud account or API key. Without a key, it starts in
+public mode and reads only public IBM Quantum data:
 
-#### `setup_ibm_quantum_account_tool(token: str = "", channel: str = "ibm_quantum_platform")`
-Configure IBM Quantum account with API token.
+- **Documentation:** search and read the IBM Quantum guides, tutorials, API reference, and
+  courses, and list every tutorial, guide, IBM Quantum Function, or tool (`docs_search`,
+  `docs_get_page`, `docs_list`).
+- **Public backends:** the backend list with status and queue length, each backend's
+  configuration, topology, and calibration (the latest one, or an earlier one by date or
+  calibration id), the best qubit layouts, and calibration and topology charts
+  (`backend_list`, `backend_get_status`, `backend_get_configuration`, `backend_get_properties`,
+  `backend_find_layout`, `plot`).
 
-**Parameters:**
-- `token` (optional): IBM Quantum API token. If not provided, the function will:
-  1. Check for `QISKIT_IBM_TOKEN` environment variable
-  2. Use saved credentials from `~/.qiskit/qiskit-ibm.json`
-- `channel`: Service channel (default: `"ibm_quantum_platform"`)
+Ask, for example, "Which public IBM Quantum backend has the lowest two-qubit error today?" or
+"Draw the topology of ibm_boston and mark the best 5-qubit chain."
 
-**Returns:** Setup status and account information
+An API key adds everything else: your accounts, instances, and usage, your jobs, sessions, and
+batches, IBM Quantum Functions, running circuits, and every backend your instances can use. When you
+ask about any of these without a key, the assistant calls `account_connect`, which shows how to
+create a key (a free Open plan is available at
+[quantum.cloud.ibm.com](https://quantum.cloud.ibm.com)) and where to set it.
 
-**Note:** If you already have saved credentials or have set the `QISKIT_IBM_TOKEN` environment variable, you can call this function without parameters or skip it entirely and use other functions directly.
+To run the server without a key, add it with no `env` block:
 
-#### `list_backends_tool()`
-Get list of available quantum backends.
-
-**Returns:** Array of backend information including:
-- Name, status, queue length
-- Number of qubits, coupling map
-- Simulator vs. hardware designation
-
-#### `least_busy_backend_tool()`
-Get the current least busy IBM Quantum backend available.
-
-**Returns:** The backend with the fewest number of pending jobs
-
-#### `get_backend_properties_tool(backend_name: str)`
-Get detailed properties of specific backend.
-
-**Returns:** Complete backend configuration including:
-- Hardware specifications
-- Gate set and coupling map
-- Current operational status
-- Queue information
-
-#### `get_coupling_map_tool(backend_name: str)`
-Get the coupling map (qubit connectivity) for a backend with detailed analysis.
-
-Supports both real backends (requires credentials) and fake backends (no credentials needed).
-Use `fake_` prefix for offline testing (e.g., `fake_sherbrooke`, `fake_brisbane`).
-
-**Parameters:**
-- `backend_name`: Name of the backend (e.g., `ibm_brisbane` or `fake_sherbrooke`)
-
-**Returns:** Connectivity information including:
-- `edges`: List of [control, target] qubit connection pairs
-- `adjacency_list`: Neighbor mapping for each qubit
-- `bidirectional`: Whether all connections work in both directions
-- `num_qubits`: Total qubit count
-
-**Use cases:**
-- Circuit optimization and qubit mapping
-- SWAP gate minimization planning
-- Offline testing with fake backends
-
-#### `get_backend_calibration_tool(backend_name: str, qubit_indices: list[int] | None = None)`
-Get calibration data for a backend including T1, T2 coherence times and error rates.
-
-**Parameters:**
-- `backend_name`: Name of the backend (e.g., `ibm_brisbane`)
-- `qubit_indices` (optional): List of specific qubit indices. If not provided, returns data for the first 10 qubits.
-
-**Returns:** Calibration data including:
-- T1 and T2 coherence times (in microseconds)
-- Qubit frequency (in GHz)
-- Readout errors for each qubit
-- Gate errors for common gates (x, sx, cx, etc.)
-- `faulty_qubits`: List of non-operational qubit indices
-- `faulty_gates`: List of non-operational gates with affected qubits
-- Last calibration timestamp
-
-**Note:** For static backend info (processor_type, backend_version, quantum_volume), use `get_backend_properties_tool` instead.
-
-#### `find_optimal_qubit_chains_tool(backend_name, chain_length, num_results, metric)`
-Find optimal linear qubit chains for quantum experiments based on connectivity and calibration data.
-
-Algorithmically identifies the best qubit chains by combining coupling map connectivity
-with real-time calibration data. Essential for experiments requiring linear qubit arrangements.
-
-**Parameters:**
-- `backend_name`: Name of the backend (e.g., `ibm_brisbane`)
-- `chain_length`: Number of qubits in the chain (default: 5, range: 2-20)
-- `num_results`: Number of top chains to return (default: 5, max: 20)
-- `metric`: Scoring metric to optimize:
-  - `two_qubit_error`: Minimize sum of CX/ECR gate errors (default)
-  - `readout_error`: Minimize sum of measurement errors
-  - `combined`: Weighted combination of gate errors, readout, and coherence
-
-**Returns:** Ranked chains with detailed metrics:
-- `qubits`: Ordered list of qubit indices in the chain
-- `score`: Total score (lower is better)
-- `qubit_details`: T1, T2, readout_error for each qubit
-- `edge_errors`: Two-qubit gate error for each connection
-
-**Use cases:**
-- Select qubits for variational quantum algorithms (VQE, QAOA)
-- Plan linear qubit layouts for error correction experiments
-- Identify high-fidelity qubit paths for state transfer
-- Optimize qubit selection for 1D physics simulations
-
-#### `find_optimal_qv_qubits_tool(backend_name, num_qubits, num_results, metric)`
-Find optimal qubit subgraphs for Quantum Volume experiments.
-
-Unlike linear chains, Quantum Volume benefits from densely connected qubit sets where
-qubits can interact with minimal SWAP operations. This tool finds connected subgraphs
-and ranks them by connectivity and calibration quality.
-
-**Parameters:**
-- `backend_name`: Name of the backend (e.g., `ibm_brisbane`)
-- `num_qubits`: Number of qubits in the subgraph (default: 5, range: 2-10)
-- `num_results`: Number of top subgraphs to return (default: 5, max: 20)
-- `metric`: Scoring metric to optimize:
-  - `qv_optimized`: Balanced scoring for QV (connectivity + errors + coherence) (default)
-  - `connectivity`: Maximize internal edges and minimize path lengths
-  - `gate_error`: Minimize total two-qubit gate errors on internal edges
-
-**Returns:** Ranked subgraphs with detailed metrics:
-- `qubits`: List of qubit indices in the subgraph (sorted)
-- `score`: Total score (lower is better)
-- `internal_edges`: Number of edges within the subgraph
-- `connectivity_ratio`: internal_edges / max_possible_edges
-- `average_path_length`: Mean shortest path between qubit pairs
-- `qubit_details`: T1, T2, readout_error for each qubit
-- `edge_errors`: Two-qubit gate error for each internal edge
-
-**Use cases:**
-- Select optimal qubits for Quantum Volume experiments
-- Find densely connected regions for random circuit sampling
-- Identify high-quality qubit clusters for variational algorithms
-- Plan qubit allocation for algorithms requiring all-to-all connectivity
-
-#### `list_my_jobs_tool(limit: int = 10)`
-Get list of recent jobs from your account.
-
-**Parameters:**
-- `limit`: The N of jobs to retrieve
-
-#### `get_job_status_tool(job_id: str)`
-Check status of submitted job.
-
-**Parameters:**
-- `job_id`: The ID of the job to get its status
-
-**Returns:** Current job status, creation date, backend info
-
-**Job Status Values:**
-- `INITIALIZING`: Job is being prepared
-- `QUEUED`: Job is waiting in the queue
-- `RUNNING`: Job is currently executing
-- `DONE`: Job completed successfully
-- `CANCELLED`: Job was cancelled
-- `ERROR`: Job failed with an error
-
-#### `get_job_results_tool(job_id: str)`
-Retrieve measurement results from a completed quantum job.
-
-**Parameters:**
-- `job_id`: The ID of the completed job
-
-**Returns:** Dictionary containing:
-- `status`: "success", "pending", or "error"
-- `job_id`: The job ID
-- `job_status`: Current status of the job
-- `counts`: Dictionary of measurement outcomes and their counts (e.g., `{"00": 2048, "11": 2048}`)
-- `shots`: Total number of shots executed
-- `backend`: Name of the backend used
-- `execution_time`: Quantum execution time in seconds (if available)
-- `message`: Status message
-
-**Example workflow:**
-```python
-# 1. Submit job
-result = await run_sampler_tool(circuit, backend_name)
-job_id = result["job_id"]
-
-# 2. Check status (poll until DONE)
-status = await get_job_status_tool(job_id)
-print(f"Status: {status['job_status']}")
-
-# 3. When DONE, retrieve results
-if status['job_status'] == 'DONE':
-    results = await get_job_results_tool(job_id)
-    print(f"Counts: {results['counts']}")
+```json
+{
+  "mcpServers": {
+    "qiskit-ibm-runtime": {
+      "command": "uvx",
+      "args": ["qiskit-ibm-runtime-mcp-server"]
+    }
+  }
+}
 ```
 
-#### `cancel_job_tool(job_id: str)`
-Cancel a running or queued job.
+In Claude Code, run `claude mcp add qiskit-ibm-runtime --scope user -- uvx
+qiskit-ibm-runtime-mcp-server`. To add a key later, add `"env": {"IBM_CLOUD_API_KEY":
+"<your-api-key>"}` to the entry (or run the `claude mcp add` command in
+[Install](#3-add-the-server-to-your-assistant)), then restart the assistant or reconnect the
+server. In public mode, `IBM_QUANTUM_SERVICE_CRN`, `READ_ONLY_MODE`, and the executor settings
+have no effect.
 
-**Parameters:**
-- `job_id`: The ID of the job to cancel
+## Add the Qiskit skills
 
-#### `run_estimator_tool(circuit, observables, ...)`
-Run a quantum circuit using the Qiskit Runtime EstimatorV2 primitive. Computes expectation values of observables with built-in error mitigation.
+This server gives your assistant your account's data. To also help it write Qiskit code, add
+the [Qiskit skills](https://github.com/Qiskit/skills): official, IBM-verified Agent Skills that
+your coding assistant loads when a request matches them. They cover migrating code to the latest
+qiskit-ibm-runtime, choosing error mitigation, sample-based quantum diagonalization (SQD),
+simulating fermionic systems, and IBM Quantum Managed Workflows.
 
-**Parameters:**
-- `circuit`: Quantum circuit (OpenQASM 3.0/2.0 string or base64-encoded QPY)
-- `observables`: Observable(s) to measure. Accepts:
-  - Single Pauli string: `"ZZ"`
-  - List of Pauli strings: `["IIXY", "ZZII"]`
-  - Weighted Hamiltonian: `[("XX", 0.5), ("ZZ", -0.3)]`
-- `parameter_values` (optional): Values for parameterized circuits
-- `backend_name` (optional): Backend name. If not provided, uses the least busy backend.
-- `circuit_format`: `"auto"` (default), `"qasm3"`, or `"qpy"`
-- `optimization_level`: Transpilation level 0-3 (default: 1)
-- `resilience_level`: Error mitigation level 0-2 (default: 1)
-- `zne_mitigation`: Enable Zero Noise Extrapolation (default: True)
-- `zne_noise_factors` (optional): Noise factors for ZNE (default: (1, 1.5, 2))
+Install them in your assistant, not in this server:
 
-**Returns:** Job submission status including `job_id`, `backend`, and `error_mitigation` summary.
+- **Claude Code, IBM Bob, Cursor, and other coding agents:** run `npx skills add Qiskit/skills`
+  and pick your agents. `npx skills update` keeps them current.
+- **Claude Code plugin:** run `/plugin marketplace add Qiskit/skills`, then
+  `/plugin install qiskit-ai-skills@qiskit`.
 
-**Note:** Jobs run asynchronously. Use `get_job_status_tool` to monitor and `get_job_results_tool` to retrieve expectation values.
+The skills and this server work together. For example, ask for help choosing error mitigation
+for a job, and the assistant can check the backend's calibration and your plan's usage with the
+server.
 
-#### `run_sampler_tool(circuit, ...)`
-Run a quantum circuit using the Qiskit Runtime SamplerV2 primitive. Returns measurement outcome samples with built-in error mitigation.
+See the [Qiskit skills README](https://github.com/Qiskit/skills#installation) for every
+assistant and option.
 
-**Parameters:**
-- `circuit`: Quantum circuit (OpenQASM 3.0/2.0 string or base64-encoded QPY). Must include measurement operations.
-- `backend_name` (optional): Backend name. If not provided, uses the least busy backend.
-- `shots`: Number of measurement repetitions (default: 4096)
-- `circuit_format`: `"auto"` (default), `"qasm3"`, or `"qpy"`
-- `dynamical_decoupling`: Suppress decoherence during idle periods (default: True)
-- `dd_sequence`: DD pulse sequence: `"XX"`, `"XpXm"`, or `"XY4"` (default)
-- `twirling`: Pauli twirling on 2-qubit gates (default: True)
-- `measure_twirling`: Measurement twirling for readout error mitigation (default: True)
+## Tips for better answers
 
-**Returns:** Job submission status including `job_id`, `backend`, `shots`, and `error_mitigation` summary.
+- **Say whose data you mean.** "My jobs" means your own. "Our usage" or "everyone's usage"
+  means the whole account. On a shared account, the difference matters.
+- **Name the period.** "This month", "the last 28 days", or "since 1 March" gives you exactly the
+  window you want. Without a period, plan questions follow the plan's own usage period.
+- **Name the account or instance if you have several.** For example: "in the Research account"
+  or "on the instance named team-a".
+- **Ask for a chart.** The assistant can draw usage, job results, calibration data, and device
+  topology, as text in the chat or as an image in assistants that show images.
+- **Follow up.** The assistant remembers what it found earlier in the conversation, so you can
+  narrow down or dig into one result.
 
-**Note:** Jobs run asynchronously. Use `get_job_status_tool` to monitor and `get_job_results_tool` to retrieve measurement counts.
+## What the server can change, and what it can't
 
-#### `list_saved_accounts_tool()`
-List all IBM Quantum accounts saved on disk.
+- **A few changes, when you ask.** Besides reading, the assistant can run circuits, cancel or
+  delete jobs, change job tags, close sessions, and create, update, or delete instances,
+  including their allocations and limits. Most assistants ask you to approve each tool call
+  that makes a change.
+  To turn these tools off, set `READ_ONLY_MODE=true`: the server then only reads, and the
+  assistant points you to the IBM Quantum web UI for changes.
+- **It asks before it spends usage.** Running a circuit uses your instance's usage, so the
+  assistant first shows you an estimate and asks you to confirm. If your assistant can't show
+  that prompt, the server returns a confirmation token instead. The token guards against
+  mistakes, but it doesn't prove you said yes: an assistant can pass it back by itself. If
+  that matters, use an assistant that shows the confirmation prompt, or set
+  `READ_ONLY_MODE=true`, which turns off running circuits.
+- **It sees and does only what you can.** The server uses your IBM Cloud API key, so it has
+  exactly your access. If your access policies don't let you read an instance, see another
+  user's data, or change an allocation, the assistant can't either, and it tells you which
+  permission is missing.
 
-**Returns:** Dictionary containing:
-- `status`: "success" or "error"
-- `accounts`: Dictionary of saved accounts (keyed by account name)
-- Each account contains: channel, url, token (masked for security)
-- `message`: Status message
+## Security and privacy
 
-**Note:** Tokens are masked in the response, showing only the last 4 characters.
+- Your API key stays on your computer. The server uses it to get short-lived access tokens from
+  IBM Cloud, and it talks directly to IBM Cloud and IBM Quantum Platform. It never writes the
+  key to disk.
+- The answers the server returns go to your AI assistant, and through it to the assistant's
+  model provider, like anything else you share in the chat. Follow your organization's rules
+  on which AI assistants can see account and usage data.
+- Treat your API key like a password. Don't paste it into the chat, and don't commit a
+  configuration file that contains it.
 
-#### `delete_saved_account_tool(account_name: str)`
-Delete a saved IBM Quantum account from disk.
+## Upgrading from an earlier version
 
-**WARNING:** This permanently removes credentials from `~/.qiskit/qiskit-ibm.json`. The operation cannot be undone.
+Version 1.0.0 replaces the earlier versions of `qiskit-ibm-runtime-mcp-server` (0.6.3 and
+before), and your existing configuration keeps working: if `IBM_CLOUD_API_KEY` and
+`IBM_QUANTUM_SERVICE_CRN` are not set, the server reads your key from `QISKIT_IBM_TOKEN` and your
+default instance from `QISKIT_IBM_RUNTIME_MCP_INSTANCE`.
 
-**Parameters:**
-- `account_name`: Name of the saved account to delete. Use `list_saved_accounts_tool()` to find available names.
+The tools are new, so ask your assistant again rather than reusing prompts or scripts that
+called the old tools by name. The earlier `run_sampler_tool` and `run_estimator_tool`, and the
+example circuits under `circuits://`, are gone. The assistant now runs OpenQASM 3 circuits with
+the Executor primitive, after an estimate and your confirmation: see
+[Running circuits](#running-circuits) for example prompts.
 
-**Returns:** Dictionary containing:
-- `status`: "success" or "error"
-- `deleted`: Boolean indicating if deletion was successful
-- `message`: Status message
+1.0.0 needs Python 3.11 or later. `uvx` picks a suitable version for you. See the
+[CHANGELOG](CHANGELOG.md) for every change.
 
-#### `active_account_info_tool()`
-Get information about the currently active IBM Quantum account.
+## Reference
 
-**Returns:** Dictionary containing:
-- `status`: "success" or "error"
-- `account_info`: Account details including channel, url, token (masked for security)
+You don't need to know the tools to use the server: the assistant picks them. They fall into
+these groups:
 
-**Note:** Tokens are masked in the response, showing only the last 4 characters.
+| Group | What the assistant can look up or do |
+|---|---|
+| Accounts and users | The accounts you can access, their plans and capacity, and their users |
+| Instances | Instances, their plans, regions, allocations, limits, enabled IBM Quantum Functions, and live usage; create, update, or delete instances |
+| Usage analytics | Usage totals and breakdowns by instance, backend, user, plan, or day |
+| Workloads | Jobs, sessions, batches, and IBM Quantum Function runs, with their status, logs, circuits, results, and cost; cancel jobs, close sessions, and tag jobs |
+| Backends | Available backends, queues, configuration, topology, and calibration data |
+| Qubit layouts | The best chains, rings, grids, or compact groups of qubits from the latest calibration |
+| Execution | Estimate the cost of running OpenQASM 3 circuits, and run them after you confirm |
+| Charts | Charts of usage, job results, calibration data, and device topology |
+| Documentation | Search and read the IBM Quantum documentation |
 
-#### `active_instance_info_tool()`
-Get the Cloud Resource Name (CRN) of the currently active instance.
+The [reference](docs/README.md) describes how the server works, every tool and setting, and
+how to develop and test it.
 
-**Returns:** Dictionary containing:
-- `status`: "success" or "error"
-- `instance_crn`: The CRN string identifying the active instance
+## License
 
-#### `available_instances_tool()`
-List all IBM Quantum instances available to the active account.
-
-**Returns:** Dictionary containing:
-- `status`: "success" or "error"
-- `instances`: List of available instances with CRN, plan, name, and pricing info
-- `total_instances`: Count of available instances
-
-#### `usage_info_tool()`
-Get usage statistics and quota information for the active instance.
-
-**Returns:** Dictionary containing:
-- `status`: "success" or "error"
-- `usage`: Usage metrics including:
-  - `usage_consumed_seconds`: Time consumed this period
-  - `usage_limit_seconds`: Total quota for the period
-  - `usage_remaining_seconds`: Remaining quota
-  - `usage_limit_reached`: Boolean indicating if limit is reached
-  - `usage_period`: Current billing period
-
-
-### Resources
-
-#### `ibm://status`
-Get current IBM Quantum service status and connection info.
-
-#### `circuits://bell-state`
-Pre-built 2-qubit Bell state circuit creating |Phi+> = (|00> + |11>)/sqrt(2). Pass the returned `circuit` field directly to `run_sampler_tool`. Expected results: ~50% '00' and ~50% '11'.
-
-#### `circuits://ghz-state`
-Pre-built 3-qubit GHZ state circuit creating (|000> + |111>)/sqrt(2). Expected results: ~50% '000' and ~50% '111'.
-
-#### `circuits://random`
-Pre-built 4-qubit quantum random number generator. Each qubit is put in superposition and measured. Expected results: all 16 outcomes with ~6.25% probability each.
-
-#### `circuits://superposition`
-Simplest quantum circuit: single qubit Hadamard gate creating (|0> + |1>)/sqrt(2). Expected results: ~50% '0' and ~50% '1'.
-
-
-## Security Considerations
-
-- **Store IBM Quantum tokens securely**: Never commit tokens to version control
-- **Use environment variables for production deployments**: Set `QISKIT_IBM_TOKEN` environment variable
-- **Credential Priority**: The server automatically resolves credentials in this order:
-  1. Explicit token parameter (highest priority)
-  2. `QISKIT_IBM_TOKEN` environment variable
-  3. Saved credentials in `~/.qiskit/qiskit-ibm.json` (lowest priority)
-- **Token Validation**: The server rejects placeholder values like `<PASSWORD>`, `<TOKEN>`, etc., to prevent accidental credential corruption
-- **Implement rate limiting for production use**: Monitor API request frequency
-- **Monitor quantum resource consumption**: Track job submissions and backend usage
-
-## Contributing
-
-Contributions are welcome! Areas for improvement:
-
-- Additional error mitigation/correction techniques
-- Other qiskit-ibm-runtime features
-
-
-### Other ways of testing and debugging the server
-
-> _**Note**: to launch the MCP inspector you will need to have [`node` and `npm`](https://docs.npmjs.com/downloading-and-installing-node-js-and-npm)_
-
-1. From a terminal, go into the cloned repo directory
-
-1. Switch to the virtual environment
-
-    ```sh
-    source .venv/bin/activate
-    ```
-
-1. Run the MCP Inspector:
-
-    ```sh
-    npx @modelcontextprotocol/inspector uv run qiskit-ibm-runtime-mcp-server
-    ```
-
-1. Open your browser to the URL shown in the console message e.g.,
-
-    ```
-    MCP Inspector is up and running at http://localhost:5173
-    ```
-
-## Testing
-
-This project includes comprehensive unit and integration tests.
-
-### Running Tests
-
-**Quick test run:**
-```bash
-./run_tests.sh
-```
-
-**Manual test commands:**
-```bash
-# Install test dependencies
-uv sync --group dev --group test
-
-# Run all tests
-uv run pytest
-
-# Run only unit tests
-uv run pytest -m "not integration"
-
-# Run only integration tests
-uv run pytest -m "integration"
-
-# Run tests with coverage
-uv run pytest --cov=src --cov-report=html
-
-# Run specific test file
-uv run pytest tests/test_server.py -v
-```
-
-### Test Structure
-
-- `tests/test_server.py` - Unit tests for server functions
-- `tests/test_sync.py` - Unit tests for synchronous execution
-- `tests/test_integration.py` - Integration tests
-- `tests/conftest.py` - Test fixtures and configuration
-
-### Test Coverage
-
-The test suite covers:
-- ✅ Service initialization and account setup
-- ✅ Backend listing, calibration, and analysis
-- ✅ Circuit execution with EstimatorV2 and SamplerV2 primitives
-- ✅ Job management and monitoring
-- ✅ Synchronous execution (`.sync` methods)
-- ✅ Error handling and input validation
-- ✅ Integration scenarios
-- ✅ Resource and tool handlers
-
+Apache License 2.0. See [LICENSE](LICENSE).

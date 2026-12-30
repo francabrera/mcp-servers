@@ -7,7 +7,7 @@ This guide covers how to publish the Qiskit MCP servers to PyPI and the MCP Regi
 This repository contains multiple PyPI packages:
 
 1. **qiskit-mcp-server** - MCP server for Qiskit quantum computing capabilities with circuit serialization utilities
-2. **qiskit-ibm-runtime-mcp-server** - MCP server for IBM Quantum Runtime
+2. **qiskit-ibm-runtime-mcp-server** - MCP server for IBM Quantum Platform (accounts, instances, usage, backends, and workloads)
 3. **qiskit-ibm-transpiler-mcp-server** - MCP server for transpilation using the AI-powered transpiler passes.
 4. **qiskit-docs-mcp-server** - MCP server for Qiskit documentation retrieval and search
 5. **qiskit-gym-mcp-server** - MCP server for qiskit-gym reinforcement learning circuit synthesis
